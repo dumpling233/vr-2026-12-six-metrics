@@ -1,0 +1,1216 @@
+﻿<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>2026 年 12 月 VR 月报 - Rock Radar</title>
+    <link rel="stylesheet" href="radar-panel.css">
+    <style>
+        @import url("https://fonts.googleapis.com/css2?family=Orbitron:wght@500;700;900&display=swap");
+        /* 引入鸿蒙字体 (使用更稳定的全局地址) */
+        @import url("https://lf3-cdn-tos.bytecdntp.com/cdn/expire-1-M/harmonyos-sans/1.1.0/style.css");
+
+        :root {
+            --theme-color: #00ffff;
+            --bg-color-1: #0f1015;
+            --bg-color-2: #1a1a2e;
+        }
+
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        
+        body { 
+            font-family: "HarmonyOS Sans SC", "PingFang SC", "Lantinghei SC", "Microsoft YaHei", "HanHei SC", "Helvetica Neue", "Open Sans", Arial, sans-serif; 
+            overflow: hidden; 
+            background-color: #000;
+            background-image: linear-gradient(135deg, var(--bg-color-1), var(--bg-color-2), #050508, #111);
+            background-size: 400% 400%;
+            animation: gradientBG 30s ease infinite; 
+            color: #fff; 
+            transition: all 2s ease; 
+        }
+
+        body::before {
+            content: "";
+            position: fixed;
+            top: 0; left: 0;
+            width: 100%; height: 100%;
+            background: #000;
+            z-index: -1;
+        }
+
+        body.particles-disabled {
+            background-image: none !important;
+            animation: none !important;
+        }
+
+        #particles-canvas {
+            position: fixed;
+            top: 0; left: 0;
+            width: 100vw; height: 100vh;
+            z-index: 1005; /* 初始置顶以显示粒子 */
+            pointer-events: none;
+        }
+
+        @keyframes gradientBG {
+            0% { background-position: 0% 50%; }
+            50% { background-position: 100% 50%; }
+            100% { background-position: 0% 50%; }
+        }
+
+        .container { 
+            position: relative; 
+            z-index: 2; 
+            display: flex; 
+            align-items: center; 
+            justify-content: center; 
+            height: 100vh; 
+            padding: 1vh 1vw; 
+        }
+
+        .main-layout {
+            display: flex;
+            width: 98%;
+            max-width: 1700px;
+            height: 94vh;
+            position: relative;
+        }
+
+        .left-panel {
+            flex: 1.4;
+            min-width: 0;
+            position: relative;
+        }
+
+        #radarCanvas {
+            position: fixed;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+        }
+
+        .radar-frame {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            width: min(160%, 1440px, 230vh);
+            aspect-ratio: 1;
+            transform: translate(-50%, -50%);
+        }
+
+        .right-panel { 
+            flex: 0.6;
+            min-width: 0;
+            display: flex; 
+            flex-direction: column; 
+            justify-content: safe center;
+            padding: 0 10px;
+            margin-left: 5vw; /* 向右移动一点 */
+        }
+
+
+        .progress-bar-container {
+            position: absolute;
+            bottom: -20px;
+            left: 0;
+            width: 100%;
+            height: 3px;
+            background: rgba(255,255,255,0.05);
+        }
+
+        .progress-bar {
+            height: 100%;
+            background: var(--theme-color);
+            box-shadow: 0 0 20px var(--theme-color);
+            transition: background 2s ease, box-shadow 2s ease;
+            width: 0%;
+        }
+
+        /* 底部全局进度条 */
+        .global-timeline-container {
+            position: fixed;
+            bottom: 0;
+            left: 0;
+            width: 100%;
+            height: 12px;
+            background: rgba(255, 255, 255, 0.05);
+            z-index: 100;
+            cursor: pointer;
+        }
+
+        .global-timeline-bar {
+            height: 100%;
+            background: linear-gradient(90deg, transparent, var(--theme-color));
+            width: 0%;
+            transition: width 0.1s linear, background 2s ease;
+            position: relative;
+        }
+
+        .global-timeline-bar::after {
+            content: "";
+            position: absolute;
+            right: 0; top: 50%;
+            transform: translateY(-50%);
+            width: 4px; height: 100%;
+            background: #fff;
+            box-shadow: 0 0 10px #fff;
+        }
+
+        .timeline-tooltip {
+            position: absolute;
+            bottom: 25px;
+            color: #fff;
+            padding: 5px 10px;
+            font-family: "Orbitron", "HarmonyOS Sans SC", sans-serif;
+            font-size: 0.9rem;
+            pointer-events: none;
+            display: none;
+            z-index: 101;
+            text-align: center;
+            text-shadow: 0 0 10px var(--theme-color), 0 0 5px #000;
+            white-space: pre; /* 支持换行显示显示乐队名 */
+        }
+
+        /* 准备页面 */
+        #introOverlay {
+            position: fixed;
+            top: 0; left: 0;
+            width: 100vw; height: 100vh;
+            background: #000;
+            z-index: 1002; /* 必须比粒子 canvas 还要高，才能挡住雷达 */
+            transition: opacity 1s ease;
+            pointer-events: none;
+            opacity: 1; 
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        #introOverlay::after {
+            content: "按空格开始";
+            color: rgba(255, 255, 255, 0.4);
+            font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+            font-size: 1.5rem;
+            letter-spacing: 5px;
+            animation: pulse 2s infinite;
+        }
+
+        @keyframes pulse {
+            0% { opacity: 0.2; }
+            50% { opacity: 0.8; }
+            100% { opacity: 0.2; }
+        }
+
+        #introOverlay.started::after {
+            display: none;
+        }
+
+        .session-timer {
+            position: fixed;
+            bottom: 20px;
+            right: 30px;
+            font-family: "Orbitron", sans-serif;
+            font-size: 0.9rem;
+            color: rgba(255,255,255,0.4);
+            letter-spacing: 2px;
+            z-index: 10;
+        }
+
+        .music-import {
+            position: fixed;
+            top: 16px;
+            right: 24px;
+            z-index: 1003;
+            display: flex;
+            flex-direction: column;
+            align-items: flex-end;
+            gap: 6px;
+            max-width: min(320px, 65vw);
+        }
+
+        .music-import button {
+            padding: 7px 12px;
+            border: 1px solid rgba(255, 255, 255, 0.3);
+            border-radius: 8px;
+            color: inherit;
+            background: rgba(12, 15, 24, 0.88);
+            font: inherit;
+            font-size: 0.875rem;
+            cursor: pointer;
+        }
+
+        .music-import button:hover,
+        .music-import button:focus-visible {
+            border-color: var(--theme-color);
+        }
+
+        .music-import [role="status"] {
+            max-width: 100%;
+            overflow: hidden;
+            color: #e2e8f0;
+            font-size: 0.75rem;
+            text-align: right;
+            text-overflow: ellipsis;
+            text-shadow: 0 1px 4px #000;
+            white-space: nowrap;
+        }
+
+        /* 全屏模式下的 UI 隐藏 */
+        :fullscreen body { cursor: none; }
+        :fullscreen .global-timeline-container,
+        :fullscreen #globalTimeline,
+        :fullscreen .progress-bar-container,
+        :fullscreen .music-import,
+        :fullscreen .session-timer { 
+            display: none !important; 
+        }
+
+        /* MVP 乐队底图容器 */
+        .mvp-bg-container {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100vw;
+            height: 100vh;
+            z-index: 1; /* 在背景渐变之上，在容器 container 之下 */
+            pointer-events: none;
+            overflow: hidden;
+        }
+
+        .mvp-bg-image {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            object-fit: contain; /* 改为 contain，防止裁切 */
+            object-position: left center; /* 靠左对齐 */
+            -webkit-mask-image: linear-gradient(to right, rgba(0,0,0,0.75) 0%, rgba(0,0,0,0) 50%, rgba(0,0,0,0) 100%);
+            mask-image: linear-gradient(to right, rgba(0,0,0,0.75) 0%, rgba(0,0,0,0) 50%, rgba(0,0,0,0) 100%);
+            transition: transform 2.5s cubic-bezier(0.16, 1, 0.3, 1), opacity 2.5s ease;
+            transform: translateX(-100%); /* 初始在左侧外部 */
+            opacity: 0;
+        }
+
+        .mvp-bg-image.active {
+            opacity: 1;
+            transform: translateX(0); /* 滑动到原位即左侧对齐 */
+        }
+
+        .mvp-bg-image.exit {
+            transform: translateX(0); /* 退出时不移动位置 */
+            opacity: 0; /* 仅逐渐消失 */
+        }
+    </style>
+</head>
+<body>
+    <audio id="bgMusic" src="music.mp3" preload="metadata"></audio>
+    <div id="introOverlay"></div>
+    <div class="music-import">
+        <button type="button" id="importMusic">导入音乐</button>
+        <input type="file" id="musicFile" accept="audio/*,.mp3,.wav,.m4a,.aac,.ogg,.opus,.flac" hidden>
+        <span id="musicStatus" role="status"></span>
+    </div>
+
+    <div id="mvpBgContainer" class="mvp-bg-container"></div>
+
+    <canvas id="particles-canvas"></canvas>
+    <div class="session-timer" id="sessionTimer">00:00:00</div>
+
+    <div class="container">
+        <canvas id="radarCanvas"></canvas>
+        <div class="main-layout">
+            <div class="left-panel">
+                <div class="radar-frame" aria-hidden="true"></div>
+            </div>
+            <div class="right-panel">
+                <div class="band-info-box" id="bandInfo" hidden>
+                    <div class="band-identity">
+                        <div class="band-photo-container">
+                            <img id="bandPhoto" class="band-photo" alt="">
+                        </div>
+                        <div class="band-heading band-rank-block" id="bandRankBlock" hidden>
+                            <div class="band-rank-label">总流水排名</div>
+                            <div class="band-rank" id="bandRank"></div>
+                        </div>
+                        <div class="band-heading band-name" id="bandName"></div>
+                    </div>
+                    <dl class="band-details" id="bandDetails" hidden></dl>
+                    <div class="band-desc-container" id="bandDescContainer" hidden>
+                        <div class="band-desc" id="bandDesc"></div>
+                    </div>
+                </div>
+                <div class="progress-bar-container">
+                    <div class="progress-bar" id="progressBar"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="global-timeline-container" id="globalTimeline">
+        <div class="global-timeline-bar" id="globalBar"></div>
+        <div class="timeline-tooltip" id="timelineTooltip">00:00</div>
+    </div>
+
+    <script src="radar-config.js"></script>
+    <script src="radar-options.js"></script>
+    <script src="radar-audio.js"></script>
+    <script>
+        const DEFAULT_COLOR_PRESETS = [
+            { color: "#00ffff", bg1: "#001a1a", bg2: "#000d0d" }, // 青色系
+            { color: "#ff00ff", bg1: "#1a001a", bg2: "#0d000d" }, // 洋红色系
+            { color: "#ffff00", bg1: "#1a1a00", bg2: "#0d0d00" }, // 黄色系
+            { color: "#00ff00", bg1: "#001a00", bg2: "#000d00" }, // 绿色系
+            { color: "#ff4500", bg1: "#1a0700", bg2: "#0d0300" }, // 橙红色系
+            { color: "#1e90ff", bg1: "#000f1a", bg2: "#00070d" }, // 道奇蓝
+            { color: "#ff0040", bg1: "#1a0006", bg2: "#0d0003" }, // 玫红色系
+            { color: "#7cfc00", bg1: "#0c1a00", bg2: "#060d00" }, // 草绿色系
+            { color: "#ba55d3", bg1: "#13091a", bg2: "#09040d" }, // 中兰花紫
+            { color: "#40e0d0", bg1: "#061a18", bg2: "#030d0c" }, // 绿松石系
+            { color: "#f08080", bg1: "#1a0e0e", bg2: "#0d0707" }, // 浅珊瑚红
+            { color: "#00fa9a", bg1: "#001a10", bg2: "#000d08" }, // 中春绿色
+            { color: "#ff8c00", bg1: "#1a0e00", bg2: "#0d0700" }, // 深橙色系
+            { color: "#9370db", bg1: "#0f0b1a", bg2: "#07050d" }, // 中紫色系
+            { color: "#00ced1", bg1: "#00151a", bg2: "#000a0d" }, // 深青色系
+            { color: "#ff1493", bg1: "#1a0210", bg2: "#0d0108" }, // 深粉色系
+            { color: "#adff2f", bg1: "#111a03", bg2: "#080d01" }, // 黄绿色系
+            { color: "#b0c4de", bg1: "#12141a", bg2: "#090a0d" }, // 亮钢兰
+            { color: "#eea2ad", bg1: "#1a1112", bg2: "#0d0809" }, // 浅粉红
+            { color: "#00bfff", bg1: "#00131a", bg2: "#00090d" }  // 深天空蓝
+        ];
+
+        const COLOR_PRESETS = [
+            ...DEFAULT_COLOR_PRESETS,
+            { color: "#37474F", bg1: "#060708", bg2: "#030404" }, // 度人Tabibito
+            { color: "#FBA33E", bg1: "#191006", bg2: "#0D0803" }, // 吉吉Kiti
+            { color: "#7980CE", bg1: "#0C0D15", bg2: "#06060A" }, // 宫园凛RinMiyazono
+            { color: "#FFB779", bg1: "#1A120C", bg2: "#0D0906" }, // 安堂いなり_official
+            { color: "#A00000", bg1: "#100000", bg2: "#080000" }, // 艾因Eine
+            { color: "#CC225F", bg1: "#14030A", bg2: "#0A0205" }, // 千幽Chiyuu
+            { color: "#6495ED", bg1: "#0A0F18", bg2: "#05070C" }, // 惑姬Waku
+            { color: "#FFDB79", bg1: "#1A160C", bg2: "#0D0B06" }, // 莱恩Leo
+            { color: "#574266", bg1: "#09070A", bg2: "#040305" }, // 能能Nori
+            { color: "#EBE4D7", bg1: "#181716", bg2: "#0C0B0B" }, // 未知夜Michiya
+            { color: "#438E94", bg1: "#070E0F", bg2: "#030707" }, // 诺莺Nox
+            { color: "#D6E568", bg1: "#15170A", bg2: "#0B0B05" }, // 勾檀Mayumi
+            { color: "#EABAE1", bg1: "#171317", bg2: "#0C090B" }, // 桃星Tocci
+            { color: "#F6D4DB", bg1: "#191516", bg2: "#0C0B0B" }, // 妮慕Nimue
+            { color: "#4A4565", bg1: "#07070A", bg2: "#040305" }, // 命依Mei
+            { color: "#A9A49A", bg1: "#11100F", bg2: "#080808" }, // 中单光一
+            { color: "#FEBCC6", bg1: "#191314", bg2: "#0D090A" }, // 犬绒Mofu
+            { color: "#C9302A", bg1: "#140504", bg2: "#0A0202" }, // 小可学妹
+            { color: "#B8F8E8", bg1: "#121917", bg2: "#090C0C" }, // 柚雨Kioi
+            { color: "#A1D29A", bg1: "#10150F", bg2: "#080B08" }, // 沐霂是MUMU呀
+            { color: "#995CA4", bg1: "#0F0910", bg2: "#080508" }, // 雪烛Yukisyo
+            { color: "#A564CD", bg1: "#110A15", bg2: "#08050A" }, // 帕可Pako
+            { color: "#7D89FB", bg1: "#0D0E19", bg2: "#06070D" }, // 阿梓从小就很可爱
+            { color: "#F9A699", bg1: "#19110F", bg2: "#0C0808" }, // 哎小呜Awu
+            { color: "#FFCE65", bg1: "#1A150A", bg2: "#0D0A05" }, // 轴伊Joi_Channel
+            { color: "#DF7623", bg1: "#160C04", bg2: "#0B0602" }, // 莉蔻Liko
+            { color: "#418BDE", bg1: "#070E16", bg2: "#03070B" }, // 七海Nana7mi
+            { color: "#E3BA09", bg1: "#171301", bg2: "#0B0900" }, // 又一充电中
+            { color: "#87EAFF", bg1: "#0E171A", bg2: "#070C0D" }, // 岁己SUI
+            { color: "#A7C9D3", bg1: "#111415", bg2: "#080A0B" }, // 恬豆发芽了
+            { color: "#FDF89F", bg1: "#191910", bg2: "#0D0C08" }, // 沐毛Meme
+            { color: "#D4DA7B", bg1: "#15160C", bg2: "#0B0B06" }, // 羽啾chu2u
+            { color: "#F482FD", bg1: "#180D19", bg2: "#0C070D" }, // 三理Mit3uri
+            { color: "#DCD2EE", bg1: "#161518", bg2: "#0B0B0C" }, // 泽音Melody
+            { color: "#ECB8C3", bg1: "#181214", bg2: "#0C090A" }, // 克罗雅Kloa
+            { color: "#93B0F8", bg1: "#0F1219", bg2: "#07090C" }, // 栞栞Shiori
+            { color: "#B4A6BF", bg1: "#121113", bg2: "#09080A" }, // 枝堇Sumire
+            { color: "#776EF2", bg1: "#0C0B18", bg2: "#06060C" }, // 瑞娅_Rhea
+            { color: "#D3D3D3", bg1: "#151515", bg2: "#0B0B0B" }, // 灰泽满Hazel
+            { color: "#8EB056", bg1: "#0E1209", bg2: "#070904" }, // 小松绿Viridis
+            { color: "#C7E6D1", bg1: "#141715", bg2: "#0A0C0A" }, // 十六萤Izayoi
+            { color: "#4D4030", bg1: "#080605", bg2: "#040302" }, // 米汀Nagisa
+            { color: "#FCC8CB", bg1: "#191414", bg2: "#0D0A0A" }, // 弥月Mizuki
+            { color: "#E3E5F0", bg1: "#171718", bg2: "#0B0B0C" }, // 花礼Harei
+            { color: "#9EEEFF", bg1: "#10181A", bg2: "#080C0D" }, // 雨纪_Ameki
+            { color: "#E38691", bg1: "#170D0F", bg2: "#0B0707" }, // 梨安不迷路
+            { color: "#FEEAD0", bg1: "#191715", bg2: "#0D0C0A" }, // 雪绘Yukie
+            { color: "#B8E994", bg1: "#12170F", bg2: "#090C07" }, // 阿萨Aza
+        ];
+
+        let colorPool = [...DEFAULT_COLOR_PRESETS].sort(() => Math.random() - 0.5);
+        let colorIndex = 0;
+
+        let preset;
+        try {
+            preset = RockRadar.prepare(ROCK_RADAR_PRESETS, "general");
+        } catch (error) {
+            const overlay = document.getElementById("introOverlay");
+            overlay.classList.add("started");
+            overlay.textContent = "请检查 radar-config.js。 " + error.message;
+            throw error;
+        }
+        const { config: CONFIG, entries: namelist, mvp: mvplist } = preset;
+        const showReferenceOutline = CONFIG.SHOW_REFERENCE_OUTLINE && CONFIG.REFERENCE_VALUES != null;
+        const bandPanel = RockRadar.createBandPanel(CONFIG);
+        const reducePanelMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+
+        function getNextColor() {
+            const c = colorPool[colorIndex];
+            colorIndex = (colorIndex + 1) % colorPool.length;
+            if (colorIndex === 0) colorPool.sort(() => Math.random() - 0.5);
+            return c;
+        }
+
+        const bands = namelist.map(b => {
+            const preset = (b.colorIndex !== undefined) ? COLOR_PRESETS[b.colorIndex] : getNextColor();
+            
+            // 自动检测每个维度在 points 中定义的精度（小数位数）
+            const precisions = b.points.map(val => {
+                const s = val.toString();
+                const dotIdx = s.indexOf('.');
+                return dotIdx === -1 ? 0 : s.length - dotIdx - 1;
+            });
+
+            const duration = Number(b.duration);
+            return {
+                ...b, 
+                precisions, 
+                isGoat: mvplist.includes(b.name),
+                duration: Number.isFinite(duration) && duration > 0 ? duration : CONFIG.DEFAULT_DURATION,
+                ...preset
+            };
+        });
+
+        let { duration: totalDuration, segments: timeSegments } = RockRadar.buildTimeline(bands);
+        const useMusicTiming = CONFIG.TIMING_MODE === "music";
+        let musicDuration = null;
+
+        const ANIM_DURATION = CONFIG.ANIM_DURATION;
+
+        /**
+         * 格式化雷达图显示的数值标题
+         * @param {number} value - 原始雷达数值
+         * @param {number} index - 当前维度的索引（0-5）
+         * @returns {string|number} - 将要在图表上显示的文字
+         */
+        /**
+         * 格式化雷达图显示的数值标题
+         * @param {number} value - 原始雷达数值
+         * @param {number} index - 当前维度的索引（0-5）
+         * @returns {string|number} - 将要在图表上显示的文字
+         */
+        function formatRadarValue(value, index) {
+            // 获取当前乐队当前维度预期的精度
+            let precision = 0;
+            if (currentIndex !== -1 && bands[currentIndex]) {
+                precision = bands[currentIndex].precisions[index];
+            }
+
+            // 如果该维度需要显示为百分比
+            if (CONFIG.USE_PERCENTAGE && CONFIG.USE_PERCENTAGE[index]) {
+                let pctValue = value * 100;
+                return parseFloat(pctValue.toFixed(precision)).toString() + "%";
+            }
+
+            let displayValue = parseFloat(value.toFixed(precision)).toString();
+            
+            // 如果精度要求为0 (整数)，则显式进行四舍五入并支持 "10+" 特殊格式
+            if (precision === 0) {
+                let intVal = Math.round(value);
+                if (CONFIG.ENABLE_SPECIAL_FORMAT && intVal >= 11 && intVal <= 19) return "10+";
+                return intVal.toString();
+            }
+
+            return displayValue;
+        }
+
+        let currentIndex = -1;
+        const axisRankTransition = RockRadar.createAxisRankTransition();
+        let isGlobalTimelineDragging = false;
+        let globalCurrentTime = 0; // ms
+        let isParticlesEnabled = true;
+        let particleFadeLevel = 1; // 1 为完全显示，0 为完全消失
+        let isPaused = true; 
+        let isStarted = false; // 是否已经按过空格开始
+        let lastTimestamp = 0;
+        const bgMusic = document.getElementById("bgMusic");
+        const music = RockRadarAudio.create(CONFIG.AUDIO_REACTIVE_INTENSITY, duration => {
+            if (useMusicTiming) setMusicDuration(duration);
+            return {
+                seconds: globalCurrentTime / 1000,
+                playing: !isPaused,
+                wrap: musicDuration === null,
+            };
+        });
+
+        let currentThemeColor = "#00ffff";
+        let targetThemeColor = "#00ffff"; 
+        let currentScores = [...CONFIG.MIN_SCORES];
+        let startScores = [...CONFIG.MIN_SCORES];
+        let targetScores = [...CONFIG.MIN_SCORES];
+        let animProgress = 1;
+        let animStartTime = 0;
+        let activeAnimDuration = ANIM_DURATION;
+        let startTime = Date.now();
+
+        let activeHighlightDim = -1;
+        let dimHighlightLevels = new Array(CONFIG.VERTEX_COUNT).fill(0);
+
+        const radarCanvas = document.getElementById("radarCanvas");
+        const radarFrame = document.querySelector(".radar-frame");
+        const radarSize = 1600;
+        const ctx = radarCanvas.getContext("2d");
+        const pCanvas = document.getElementById("particles-canvas");
+        const pCtx = pCanvas.getContext("2d");
+        const progressBar = document.getElementById("progressBar");
+        const globalBar = document.getElementById("globalBar");
+        const globalTimeline = document.getElementById("globalTimeline");
+        const timelineTooltip = document.getElementById("timelineTooltip");
+        let particles = [];
+        let radarViewport;
+        
+        function resizeCanvas() {
+            pCanvas.width = window.innerWidth;
+            pCanvas.height = window.innerHeight;
+        }
+        window.addEventListener("resize", resizeCanvas);
+        document.addEventListener("fullscreenchange", resizeCanvas);
+        resizeCanvas();
+        RockRadar.watchRadarCanvas(radarCanvas, ctx, radarFrame, globalTimeline, radarSize, viewport => {
+            radarViewport = viewport;
+        });
+
+        class Particle {
+            constructor(type = "normal") { 
+                this.type = type; 
+                this.reset(true); 
+            }
+            reset(init = false) {
+                this.x = Math.random() * pCanvas.width;
+                this.isTop = Math.random() > 0.5;
+                this.y = this.isTop ? -100 : pCanvas.height + 100;
+                if (init) this.y = Math.random() * pCanvas.height;
+                
+                if (this.type === "normal") {
+                    this.vy = (this.isTop ? 1 : -1) * (Math.random() * 1.5 + 0.5);
+                    this.vx = (Math.random() - 0.5) * 1;
+                    this.size = Math.random() * 2 + 1;
+                    this.bloomMult = 10 * CONFIG.PARTICLE_SIZE_MULT; 
+                    this.alphaMult = 0.9 * CONFIG.PARTICLE_OPACITY_MULT;
+                } else {
+                    this.vy = (this.isTop ? 1 : -1) * (Math.random() * 0.4 + 0.2); 
+                    this.vx = (Math.random() - 0.5) * 0.5;
+                    this.size = Math.random() * 5 + 5; 
+                    this.bloomMult = 15 * CONFIG.PARTICLE_SIZE_MULT; 
+                    this.alphaMult = 0.25 * CONFIG.PARTICLE_OPACITY_MULT; 
+                }
+            }
+            update(sound) {
+                const depth = this.type === "normal" ? 1 : 0.45;
+                const speed = 1 + sound.bass * 0.6 * depth;
+                this.x += this.vx * speed;
+                this.y += this.vy * speed;
+                let dist = Math.abs(this.y - pCanvas.height/2) / (pCanvas.height/2);
+                this.life = dist;
+                if (this.life <= 0.05 || this.y < -150 || this.y > pCanvas.height + 150) this.reset();
+            }
+            draw(sound) {
+                const near = this.type === "normal";
+                const depth = near ? 1 : 0.45;
+                const spread = (sound.bass * 0.04 + sound.pulse * 0.12) * depth;
+                const x = this.x + (this.x - pCanvas.width / 2) * spread;
+                const y = this.y + (this.y - pCanvas.height / 2) * spread;
+                const brightness = 1 + (sound.mid * 0.28 + sound.treble * 0.6) * depth;
+                const gradSize = this.size * this.bloomMult * (1 + (sound.mid * 0.32 + sound.pulse * 0.2) * depth);
+
+                pCtx.save();
+                pCtx.globalAlpha = Math.min(1, Math.max(0, this.life * this.alphaMult * particleFadeLevel * brightness));
+                const gradient = pCtx.createRadialGradient(x, y, 0, x, y, gradSize);
+                gradient.addColorStop(0, hexToRgbA(currentThemeColor, 0.7));
+                gradient.addColorStop(0.3, hexToRgbA(currentThemeColor, 0.2));
+                gradient.addColorStop(1, "transparent");
+                pCtx.fillStyle = gradient;
+                pCtx.beginPath();
+                pCtx.arc(x, y, gradSize, 0, Math.PI * 2);
+                pCtx.fill();
+                if (near) {
+                    pCtx.fillStyle = "#fff";
+                    pCtx.beginPath();
+                    pCtx.arc(x, y, this.size * (1 + sound.treble * 0.18), 0, Math.PI * 2);
+                    pCtx.fill();
+                }
+                pCtx.restore();
+            }
+        }
+        for(let i = 0; i < 50; i++) particles.push(new Particle("normal"));
+        for(let i = 0; i < 25; i++) particles.push(new Particle("nebula"));
+
+        function hexToRgbA(hex, alpha) {
+            const result = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex);
+            return result ? `rgba(${parseInt(result[1], 16)}, ${parseInt(result[2], 16)}, ${parseInt(result[3], 16)}, ${alpha})` : `rgba(255,255,255,${alpha})`;
+        }
+
+        function lerpColor(c1, c2, t) {
+            const r1 = parseInt(c1.substring(1, 3), 16);
+            const g1 = parseInt(c1.substring(3, 5), 16);
+            const b1 = parseInt(c1.substring(5, 7), 16);
+            const r2 = parseInt(c2.substring(1, 3), 16);
+            const g2 = parseInt(c2.substring(3, 5), 16);
+            const b2 = parseInt(c2.substring(5, 7), 16);
+            const r = Math.round(r1 + (r2 - r1) * t);
+            const g = Math.round(g1 + (g2 - g1) * t);
+            const b = Math.round(b1 + (b2 - b1) * t);
+            return `#${r.toString(16).padStart(2, '0')}${g.toString(16).padStart(2, '0')}${b.toString(16).padStart(2, '0')}`;
+        }
+
+        function updateTimer() {
+            let diff = Math.floor(globalCurrentTime / 1000);
+            let h = Math.floor(diff / 3600).toString().padStart(2, '0');
+            let m = Math.floor((diff % 3600) / 60).toString().padStart(2, '0');
+            let s = (diff % 60).toString().padStart(2, '0');
+            document.getElementById("sessionTimer").textContent = `${h}:${m}:${s}`;
+        }
+
+        function setProgressBar(duration) {
+            const bar = progressBar;
+            bar.style.transition = 'none';
+            bar.style.width = '0%';
+            void bar.offsetWidth;
+            bar.style.transition = `width ${duration}ms linear, background 2s ease, box-shadow 2s ease`;
+            bar.style.width = '100%';
+        }
+
+
+        function segmentAt(time) {
+            return timeSegments.find(segment => time < segment.end) ?? timeSegments.at(-1);
+        }
+
+        function setMusicDuration(seconds) {
+            const milliseconds = seconds * 1000;
+            const next = Number.isFinite(milliseconds) && milliseconds > 0 ? milliseconds : null;
+            if (next === musicDuration) return false;
+
+            const progress = globalCurrentTime / totalDuration;
+            musicDuration = next;
+            ({ duration: totalDuration, segments: timeSegments } = RockRadar.buildTimeline(bands, musicDuration));
+            globalCurrentTime = progress * totalDuration;
+            if (currentIndex >= 0) {
+                if (musicDuration !== null) progressBar.style.transition = "";
+                updatePlaybackTime(globalCurrentTime);
+                if (musicDuration === null && !isPaused) {
+                    setProgressBar(segmentAt(globalCurrentTime).end - globalCurrentTime);
+                }
+            }
+            return true;
+        }
+
+        function updatePlaybackTime(time) {
+            globalCurrentTime = Math.min(totalDuration, Math.max(0, time));
+            const complete = globalCurrentTime >= totalDuration;
+            const segment = segmentAt(globalCurrentTime);
+            globalBar.style.width = (globalCurrentTime / totalDuration) * 100 + "%";
+            if (musicDuration !== null) {
+                const progress = (globalCurrentTime - segment.start) / (segment.end - segment.start);
+                progressBar.style.width = (progress * 100) + "%";
+            }
+            if (complete) isPaused = true;
+
+            if (segment.bandIndex !== currentIndex || (complete && panelTransition !== undefined)) {
+                const first = currentIndex < 0;
+                currentIndex = segment.bandIndex;
+                updateUI(bands[currentIndex], first, complete);
+            }
+            if (complete && musicDuration !== null) {
+                currentScores = [...targetScores];
+                animProgress = 1;
+                bandPanel.renderDetails(1);
+            }
+        }
+
+        function seekTimeline(time, wrapFixed = false) {
+            if (!isStarted) return;
+            const wasPlaying = !isPaused;
+            updatePlaybackTime(time);
+            music.seek(globalCurrentTime / 1000, wrapFixed && musicDuration === null);
+            if (globalCurrentTime >= totalDuration) {
+                if (musicDuration !== null) music.pause();
+                return;
+            }
+            if (wasPlaying || musicDuration === null) {
+                isPaused = false;
+                music.play();
+            }
+        }
+
+        /**
+         * 调度并执行UI的淡出过渡，然后调用核心切换逻辑
+         * @param {Object} band - 即将展示的乐队数据对象
+         * @param {boolean} isFirst - 是否是初始首次加载
+         */
+        let panelTransition;
+        function updateUI(band, isFirst = false, immediate = false) {
+            clearTimeout(panelTransition);
+            panelTransition = undefined;
+            const remaining = segmentAt(globalCurrentTime).end - globalCurrentTime;
+            const scale = musicDuration === null ? 1 : Math.min(1, remaining / 2200);
+            document.documentElement.style.setProperty("--band-motion-scale", scale);
+            if (isFirst || immediate || reducePanelMotion.matches || scale * 500 < 32) {
+                performTransition(band, isFirst);
+                return;
+            }
+
+            bandPanel.fadeOut();
+            panelTransition = setTimeout(() => {
+                panelTransition = undefined;
+                performTransition(band, isFirst);
+            }, 500 * scale);
+        }
+
+        /**
+         * 核心的视图与数据切换：更换文字、图片加载、应用主题色及计算雷达图目标分数
+         * @param {Object} band - 即将展示的乐队数据对象
+         * @param {boolean} isFirst - 是否是初始首次加载
+         */
+        function performTransition(band, isFirst) {
+            const mvpContainer = document.getElementById("mvpBgContainer");
+
+            targetThemeColor = band.color;
+            document.documentElement.style.setProperty('--theme-color', band.color);
+            document.documentElement.style.setProperty('--bg-color-1', band.bg1);
+            document.documentElement.style.setProperty('--bg-color-2', band.bg2);
+
+            // MVP 底图逻辑
+            const isMvp = mvplist.includes(band.name);
+            const oldMvpImg = mvpContainer.querySelector(".mvp-bg-image.active");
+            
+            if (oldMvpImg) {
+                oldMvpImg.classList.remove("active");
+                oldMvpImg.classList.add("exit");
+                setTimeout(() => oldMvpImg.remove(), 2000);
+            }
+
+            if (isMvp) {
+                const img = document.createElement("img");
+                img.className = "mvp-bg-image";
+                img.src = ""; 
+                // 优先加载 webp 格式
+                const extensions = ['webp', 'jpg', 'png', 'jpeg'];
+                const tryLoadMvp = (idx) => {
+                    if (idx >= extensions.length) return;
+                    const testImg = new Image();
+                    testImg.onload = () => {
+                        img.src = testImg.src;
+                        // 略微延迟以确保 DOM 渲染后触发 CSS 动画
+                        requestAnimationFrame(() => {
+                            img.classList.add("active");
+                        });
+                    };
+                    testImg.onerror = () => tryLoadMvp(idx + 1);
+                    testImg.src = `./pic/${band.name}1.${extensions[idx]}`;
+                };
+                tryLoadMvp(0);
+                mvpContainer.appendChild(img);
+            }
+
+            // 特殊动画逻辑：如果该乐队在 mvplist 中，数值动画从 0 开始缓慢放大
+            // 如果不在 mvplist 中（普通乐队），则从上一个乐队的分数平滑过渡
+            if (isFirst || isMvp) {
+                startScores = [...CONFIG.MIN_SCORES];
+            } else {
+                startScores = [...currentScores];
+            }
+            
+            targetScores = band.points.map((v, i) => Math.max(CONFIG.MIN_SCORES[i], v));
+            animProgress = 0;
+            animStartTime = performance.now();
+
+            const remaining = segmentAt(globalCurrentTime).end - globalCurrentTime;
+            const animationRoom = musicDuration === null ? Infinity : remaining;
+            activeAnimDuration = Math.min(ANIM_DURATION, animationRoom);
+            axisRankTransition.change(band.axisRanks, animationRoom);
+            bandPanel.show(band, !reducePanelMotion.matches && activeAnimDuration > 0);
+            if (musicDuration === null) setProgressBar(remaining > 0 ? remaining : band.duration);
+        }
+
+        /**
+         * 负责在 Canvas 上绘制六维雷达图、背景网格、连接线及其光晕特效
+         */
+        function drawRadar(sound) {
+            if (!radarViewport) return;
+            const { pixelScale, plotRoom, labelBounds } = radarViewport;
+            const centerX = radarSize / 2;
+            const centerY = centerX;
+            const { axes, radius: maxR, labelRadius } = RockRadar.fitRadarGeometry(
+                CONFIG, currentScores, 400 * CONFIG.RADAR_SCALE, plotRoom
+            );
+
+            ctx.save();
+            ctx.resetTransform();
+            ctx.clearRect(0, 0, radarCanvas.width, radarCanvas.height);
+            ctx.restore();
+            ctx.save();
+            ctx.lineWidth = CONFIG.RADAR_GRID_LINE_WIDTH;
+
+            // 参考虚线和普通网格重合时只画虚线。
+            for (let layer = 1; layer <= CONFIG.RADAR_GRID_LEVELS; layer++) {
+                const position = layer / CONFIG.RADAR_GRID_LEVELS;
+                if (showReferenceOutline && Math.abs(position - CONFIG.REFERENCE_POSITION) < 1e-9) continue;
+                RockRadar.traceRing(ctx, centerX, centerY, position * maxR, CONFIG.VERTEX_COUNT);
+                // 最外层网格线增强2.5倍以突出边界感
+                ctx.strokeStyle = `rgba(255, 255, 255, ${layer === CONFIG.RADAR_GRID_LEVELS ? CONFIG.RADAR_GRID_LINE_OPACITY * 2.5 : CONFIG.RADAR_GRID_LINE_OPACITY})`;
+                ctx.stroke();
+            }
+
+            // 轴向量
+            for (const { x, y } of axes) {
+                ctx.beginPath();
+                ctx.moveTo(centerX, centerY);
+                ctx.lineTo(centerX + maxR * x, centerY + maxR * y);
+                ctx.strokeStyle = `rgba(255, 255, 255, ${CONFIG.RADAR_GRID_LINE_OPACITY})`;
+                ctx.stroke();
+            }
+
+            // 数据轮廓与网格使用同一个半径和各轴的线性刻度。
+            const polyPoints = axes.map(({ x, y, ratio }) => {
+                const distance = maxR * ratio;
+                return { x: centerX + distance * x, y: centerY + distance * y };
+            });
+            ctx.beginPath();
+            for (const [index, { x, y }] of polyPoints.entries()) {
+                if (index === 0) ctx.moveTo(x, y);
+                else ctx.lineTo(x, y);
+            }
+            ctx.closePath();
+            
+            // 基础填充 (稍微增强一点存在感)
+            ctx.shadowBlur = 0;
+            ctx.fillStyle = hexToRgbA(currentThemeColor, 0.25 + sound.pulse * 0.09);
+            ctx.fill();
+
+            // 顶点强调内部发光（限制在多边形内部）
+            ctx.save();
+            ctx.clip(); // 限制后续绘制只在多边形内
+            for (let i = 0; i < CONFIG.VERTEX_COUNT; i++) {
+                let hl = dimHighlightLevels[i];
+                if (hl > 0.01) {
+                    const pt = polyPoints[i];
+                    // 在对应顶点处绘制径向渐变光晕
+                    const glowRadius = maxR * 0.8 * hl;
+                    const grad = ctx.createRadialGradient(pt.x, pt.y, 0, pt.x, pt.y, glowRadius);
+                    grad.addColorStop(0, hexToRgbA(currentThemeColor, 0.8 * hl));
+                    grad.addColorStop(1, hexToRgbA(currentThemeColor, 0));
+                    ctx.fillStyle = grad;
+                    ctx.fill(); 
+                }
+            }
+            ctx.restore();
+
+            // 激光边缘效果 - 更加激进的多重高亮叠加
+            ctx.save();
+            ctx.lineJoin = "round";
+            ctx.lineCap = "round";
+            
+            // 1. 超宽范围的环境光晕 (辉光)
+            ctx.shadowBlur = (100 + sound.bass * 26 + sound.pulse * 32 + sound.mid * 22) * pixelScale;
+            ctx.shadowColor = currentThemeColor;
+            ctx.strokeStyle = currentThemeColor;
+            ctx.lineWidth = 4;
+            ctx.stroke();
+
+            // 2. 中层高饱和度激光束
+            ctx.shadowBlur = (40 + sound.mid * 20 + sound.treble * 14) * pixelScale;
+            ctx.shadowColor = currentThemeColor;
+            ctx.strokeStyle = currentThemeColor;
+            ctx.lineWidth = 2.5 + sound.treble * 1.2;
+            ctx.stroke();
+
+            // 3. 核心亮白色高能射线
+            ctx.shadowBlur = 15 * pixelScale;
+            ctx.shadowColor = "#fff";
+            ctx.strokeStyle = "#fff";
+            ctx.lineWidth = 1.2;
+            ctx.stroke();
+
+            // 4. 二次强化最亮核心 (防止偏色，增加白光质感)
+            ctx.shadowBlur = 5 * pixelScale;
+            ctx.strokeStyle = "#fff";
+            ctx.lineWidth = 0.8;
+            ctx.stroke();
+            
+            ctx.restore();
+
+            if (showReferenceOutline) {
+                RockRadar.drawReferenceOutline(ctx, centerX, centerY, maxR, CONFIG);
+            }
+
+            const rankMotion = axisRankTransition.frame(
+                reducePanelMotion.matches || (musicDuration !== null && globalCurrentTime >= totalDuration),
+                isParticlesEnabled
+            );
+            for (const [i, { x: cosine, y: sine }] of axes.entries()) {
+                const highlight = dimHighlightLevels[i];
+                const radius = labelRadius + CONFIG.LABEL_MARGIN + highlight * 20;
+                RockRadar.drawAxisLabel(ctx, CONFIG, {
+                    name: CONFIG.DIM_NAMES[i],
+                    score: formatRadarValue(currentScores[i], i),
+                    axisIndex: i,
+                    rankMotion,
+                    x: centerX + radius * cosine,
+                    y: centerY + radius * sine,
+                    align: Math.abs(cosine) < 0.1 ? "center" : cosine > 0 ? "left" : "right",
+                    bounds: labelBounds,
+                    pixelScale,
+                    highlight,
+                    themeColor: currentThemeColor,
+                });
+            }
+            ctx.restore();
+        }
+
+        /**
+         * 引擎的核心帧循环（游戏循环）
+         * 负责：1. 处理全局的时间线与播放状态; 2. 颜色插值平滑渐变; 3. 处理得分切换的缓动动画; 4. 触发Canvas绘图更新
+         * @param {number} timestamp - 配合requestAnimationFrame注入的当前帧高精时间戳
+         */
+        function tick(timestamp) {
+            if (!lastTimestamp) lastTimestamp = timestamp;
+            const deltaTime = timestamp - lastTimestamp;
+            lastTimestamp = timestamp;
+
+            // 音乐模式直接读取媒体时钟，暂停、缓冲和跳转共用该进度。
+            if (!isPaused) {
+                if (musicDuration === null) {
+                    updatePlaybackTime(globalCurrentTime + deltaTime);
+                } else if (bgMusic.readyState >= 1 && !bgMusic.seeking) {
+                    updatePlaybackTime(bgMusic.ended ? totalDuration : bgMusic.currentTime * 1000);
+                }
+            }
+
+            // 2. 颜色平滑过渡
+            if (currentThemeColor !== targetThemeColor) {
+                currentThemeColor = lerpColor(currentThemeColor, targetThemeColor, 0.02);
+            }
+
+            // 3. 雷达与右侧明细共用数值过渡进度
+            if (animProgress < 1) {
+                const elapsed = performance.now() - animStartTime;
+                let t = activeAnimDuration > 0 ? Math.min(elapsed / activeAnimDuration, 1) : 1;
+                t = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+                for (let i = 0; i < CONFIG.VERTEX_COUNT; i++) currentScores[i] = (1 - t) * startScores[i] + t * targetScores[i];
+                bandPanel.renderDetails(t);
+                if (t >= 1) animProgress = 1;
+            }
+
+            // 顶点强调动画
+            for (let i = 0; i < CONFIG.VERTEX_COUNT; i++) {
+                const targetLevel = (i === activeHighlightDim) ? 1 : 0;
+                dimHighlightLevels[i] += (targetLevel - dimHighlightLevels[i]) * Math.min(deltaTime * 0.01, 1);
+            }
+
+            // 粒子淡入淡出动画 (1000ms 过渡)
+            const targetFade = isParticlesEnabled ? 1 : 0;
+            if (particleFadeLevel !== targetFade) {
+                const fadeStep = deltaTime / 1000;
+                if (particleFadeLevel < targetFade) {
+                    particleFadeLevel = Math.min(1, particleFadeLevel + fadeStep);
+                } else {
+                    particleFadeLevel = Math.max(0, particleFadeLevel - fadeStep);
+                }
+            }
+
+            // 同一帧的粒子和雷达光晕共用一组频谱读数。
+            const sound = music.updateSpectrum(deltaTime);
+            if (particleFadeLevel > 0) {
+                pCtx.clearRect(0, 0, pCanvas.width, pCanvas.height);
+                for (const particle of particles) {
+                    particle.update(sound);
+                    particle.draw(sound);
+                }
+            } else {
+                pCtx.clearRect(0, 0, pCanvas.width, pCanvas.height);
+            }
+            drawRadar(sound);
+            updateTimer();
+            requestAnimationFrame(tick);
+        }
+
+        // 全局进度条拖动逻辑
+        globalTimeline.addEventListener('mouseenter', () => {
+             timelineTooltip.style.display = 'block';
+        });
+
+        globalTimeline.addEventListener('mousedown', (e) => {
+            isGlobalTimelineDragging = true;
+            timelineTooltip.style.display = 'block';
+            updateGlobalTimeFromClick(e);
+        });
+
+        window.addEventListener('mousemove', (e) => {
+            // 获取相对于 timeline 的坐标
+            const rect = globalTimeline.getBoundingClientRect();
+            const isInTimeline = (e.clientY >= rect.top && e.clientY <= rect.bottom);
+            
+            if (isInTimeline || isGlobalTimelineDragging) {
+                const x = Math.max(0, Math.min(e.clientX - rect.left, rect.width));
+                const per = x / rect.width;
+                const previewTime = per * totalDuration;
+                
+                // 找到预览时间对应的乐队
+                const previewSegment = segmentAt(previewTime);
+                const previewBandName = previewSegment ? bands[previewSegment.bandIndex].name : "";
+
+                const diff = Math.floor(previewTime / 1000);
+                const m = Math.floor(diff / 60).toString().padStart(2, '0');
+                const s = (diff % 60).toString().padStart(2, '0');
+                
+                timelineTooltip.style.left = `${e.clientX - 25}px`;
+                timelineTooltip.innerHTML = `<div style="font-size:0.7rem; opacity:0.8; font-family:'HarmonyOS Sans SC'">${previewBandName}</div>${m}:${s}`;
+                timelineTooltip.style.display = 'block';
+            } else if (!isGlobalTimelineDragging) {
+                timelineTooltip.style.display = 'none';
+            }
+
+            if (isGlobalTimelineDragging) updateGlobalTimeFromClick(e);
+        });
+
+        globalTimeline.addEventListener('mouseleave', () => {
+            if (!isGlobalTimelineDragging) timelineTooltip.style.display = 'none';
+        });
+
+        window.addEventListener('mouseup', () => {
+            isGlobalTimelineDragging = false;
+            timelineTooltip.style.display = 'none';
+        });
+
+        function updateGlobalTimeFromClick(e) {
+            const rect = globalTimeline.getBoundingClientRect();
+            const x = Math.max(0, Math.min(e.clientX - rect.left, rect.width));
+            seekTimeline(x / rect.width * totalDuration, true);
+        }
+
+        window.addEventListener("keydown", (e) => {
+            // 数字键强调效果 (1-8 键，0 键取消)
+            if (e.key >= '1' && e.key <= '8') {
+                const dimIndex = parseInt(e.key) - 1;
+                if (dimIndex < CONFIG.VERTEX_COUNT) {
+                    activeHighlightDim = dimIndex;
+                }
+            } else if (e.key === '0') {
+                activeHighlightDim = -1;
+            }
+
+            if (e.key === "f" || e.key === "F" || e.key === "F11") {
+                // 如果是 F11，阻止默认行为以使用我们自定义的全屏逻辑控制 UI 隐藏
+                if (e.key === "F11") e.preventDefault();
+                
+                if (!document.fullscreenElement) {
+                    document.documentElement.requestFullscreen();
+                } else {
+                    if (document.exitFullscreen) document.exitFullscreen();
+                }
+            }
+
+            if (e.key.toLowerCase() === 'p') {
+                isParticlesEnabled = !isParticlesEnabled;
+                if (isParticlesEnabled) {
+                    document.body.classList.remove("particles-disabled");
+                } else {
+                    document.body.classList.add("particles-disabled");
+                }
+            }
+            if (e.key === " ") { // 空格暂停/播放 或 开始准备页
+                if (e.target instanceof HTMLButtonElement) return;
+                e.preventDefault();
+                if (e.repeat) return;
+                if (!isStarted) {
+                    isStarted = true;
+                    startIntroSystem(); // 开始准备系统
+                    return;
+                }
+                if (globalCurrentTime >= totalDuration) {
+                    if (musicDuration === null) {
+                        music.toggle();
+                        return;
+                    }
+                    seekTimeline(0);
+                }
+                if (isPaused || (musicDuration !== null && bgMusic.paused)) {
+                    isPaused = false;
+                    music.play();
+                } else {
+                    isPaused = true;
+                    music.pause();
+                }
+            } else if (e.key === "ArrowLeft") {
+                const nextIdx = Math.max(0, currentIndex - 1);
+                seekTimeline(timeSegments[nextIdx].start);
+            } else if (e.key === "ArrowRight") {
+                const nextIdx = Math.min(bands.length - 1, currentIndex + 1);
+                seekTimeline(timeSegments[nextIdx].start);
+            }
+        });
+
+        function startIntroSystem() {
+            const overlay = document.getElementById("introOverlay");
+            overlay.classList.add("started");
+            music.cueIntro();
+
+            setTimeout(() => {
+                overlay.style.opacity = "0";
+                isPaused = false;
+                pCanvas.style.zIndex = "0";
+                if (musicDuration !== null) updatePlaybackTime(globalCurrentTime);
+                music.begin(globalCurrentTime / 1000);
+                setTimeout(() => {
+                    overlay.style.display = "none";
+                }, 1000);
+            }, CONFIG.INTRO_WAIT_TIME);
+        }
+
+        if (useMusicTiming) {
+            function readTrackDuration() {
+                if (bgMusic.readyState >= 1 && setMusicDuration(bgMusic.duration)) {
+                    music.seek(globalCurrentTime / 1000);
+                }
+            }
+
+            bgMusic.addEventListener("durationchange", readTrackDuration);
+            bgMusic.addEventListener("loadedmetadata", readTrackDuration);
+            bgMusic.addEventListener("error", () => setMusicDuration(null));
+            bgMusic.addEventListener("ended", () => {
+                if (musicDuration !== null) updatePlaybackTime(totalDuration);
+            });
+            readTrackDuration();
+        }
+
+        window.onload = function() {
+            // 在正式播放前就开始渲染粒子和雷达（静态背景）
+            requestAnimationFrame(tick);
+
+            // 拖拽图片下载功能
+            window.addEventListener('dragover', (e) => {
+                e.preventDefault();
+                e.dataTransfer.dropEffect = 'copy';
+            });
+
+            window.addEventListener('drop', (e) => {
+                e.preventDefault();
+                const files = e.dataTransfer.files;
+                if (files.length > 0 && currentIndex >= 0) {
+                    const file = files[0];
+                    if (file.type.startsWith('image/')) {
+                        const currentBandName = bands[currentIndex].name;
+                        const extension = file.name.split('.').pop();
+                        const newFileName = `${currentBandName}.${extension}`;
+
+                        const reader = new FileReader();
+                        reader.onload = (event) => {
+                            const link = document.createElement('a');
+                            link.href = event.target.result;
+                            link.download = newFileName;
+                            document.body.appendChild(link);
+                            link.click();
+                            document.body.removeChild(link);
+                        };
+                        reader.readAsDataURL(file);
+                    }
+                }
+            });
+        };
+    </script>
+</body>
+</html>

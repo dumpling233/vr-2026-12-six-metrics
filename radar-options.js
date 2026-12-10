@@ -1,0 +1,485 @@
+const RockRadar = (() => {
+    "use strict";
+
+    const rankStyles = [
+        { text: "1st", color: "#ffda72" },
+        { text: "2nd", color: "#dbe8f5" },
+        { text: "3rd", color: "#efab78" },
+    ];
+
+    function checkNumericArray(values, count, label) {
+        if (!Array.isArray(values) || values.length !== count ||
+            !Array.from(values).every(Number.isFinite)) {
+            throw new Error(label + " 必须包含 " + count + " 个有限数值。");
+        }
+    }
+
+    function assignAxisRanks(entries, count) {
+        for (let axis = 0; axis < count; axis++) {
+            const ordered = entries.slice().sort((first, second) => second.points[axis] - first.points[axis]);
+            let previousValue;
+            let rank = 0;
+            for (const [position, entry] of ordered.entries()) {
+                const value = entry.points[axis];
+                if (value !== previousValue) rank = position + 1;
+                if (rank > rankStyles.length) break;
+                entry.axisRanks[axis] = rank;
+                previousValue = value;
+            }
+        }
+    }
+
+    function assignRevenueRanks(entries) {
+        const ordered = entries.filter(entry => Number.isFinite(entry.totalRevenue))
+            .sort((first, second) => second.totalRevenue - first.totalRevenue);
+        let rank = 0;
+        for (const [index, entry] of ordered.entries()) {
+            if (entry.totalRevenue !== ordered[index - 1]?.totalRevenue) rank = index + 1;
+            entry.revenueRank = rank;
+        }
+    }
+
+    function updateRevenueRank(element, rank) {
+        element.hidden = rank === null;
+        element.textContent = rank === null ? "" : "#" + rank;
+        element.style.setProperty("--rank-color", rankStyles[rank - 1]?.color ?? "");
+    }
+
+    function createBandPanel(config) {
+        const panel = document.getElementById("bandInfo");
+        const name = document.getElementById("bandName");
+        const rankBlock = document.getElementById("bandRankBlock");
+        const rank = document.getElementById("bandRank");
+        const photo = document.getElementById("bandPhoto");
+        const details = document.getElementById("bandDetails");
+        const desc = document.getElementById("bandDesc");
+        const descContainer = document.getElementById("bandDescContainer");
+        const animated = [name, rankBlock, descContainer];
+        const extensions = ["webp", "jpg", "png", "jpeg"];
+
+        document.documentElement.style.setProperty("--band-photo-size", config.IMAGE_MAX_SIZE + "px");
+
+        const rows = config.DETAIL_METRICS.map(metric => {
+            const row = document.createElement("div");
+            const label = document.createElement("dt");
+            const cell = document.createElement("dd");
+            const value = document.createElement("span");
+            const unit = document.createElement("span");
+            const format = new Intl.NumberFormat("zh-CN", {
+                maximumFractionDigits: metric.decimals ?? 0,
+                signDisplay: metric.signed ? "exceptZero" : "auto",
+            });
+
+            row.className = "band-detail";
+            label.textContent = metric.label;
+            value.className = "band-detail-value";
+            unit.className = "band-detail-unit";
+            const configuredUnit = metric.unit ?? "";
+            unit.textContent = metric.key === "hourlyPay" && configuredUnit === "元/小时" ? "元" : configuredUnit;
+            cell.append(value, unit);
+            row.append(label, cell);
+            details.append(row);
+            return { metric, format, value, unit, from: null, to: null, current: null, zeroText: format.format(0) };
+        });
+        details.hidden = rows.length === 0;
+
+        let photoRequest = 0;
+
+        function fadeOut() {
+            ++photoRequest;
+            for (const element of animated) {
+                element.style.animation = "none";
+                element.classList.add("fade-out");
+            }
+            photo.classList.remove("is-visible");
+        }
+
+        function renderDetails(progress) {
+            for (const row of rows) {
+                const { from, to, metric, format, value, zeroText } = row;
+                const number = from === to || progress >= 1 ? to : (1 - progress) * from + progress * to;
+                row.current = number;
+                const text = number === null ? "—" : format.format(number);
+                if (text === value.textContent) continue;
+
+                value.textContent = text;
+                if (metric.colorBySign) {
+                    const sign = text === zeroText ? 0 : Math.sign(number ?? 0);
+                    value.classList.toggle("is-profit", sign > 0);
+                    value.classList.toggle("is-loss", sign < 0);
+                }
+            }
+        }
+
+        function show(band, animateDetails) {
+            panel.hidden = false;
+            name.textContent = band.name;
+            if (rows.length) name.title = band.name;
+            rankBlock.hidden = band.revenueRank === null;
+            updateRevenueRank(rank, band.revenueRank);
+            descContainer.hidden = !config.SHOW_DESC || !band.desc;
+            desc.innerHTML = band.desc ?? "";
+
+            for (const row of rows) {
+                const number = band.details?.[row.metric.key];
+                row.to = Number.isFinite(number) ? number : null;
+                row.from = animateDetails && row.current !== null && row.to !== null ? row.current : row.to;
+                row.unit.style.visibility = row.to === null ? "hidden" : "";
+            }
+            renderDetails(0);
+
+            for (const element of animated) {
+                element.classList.remove("fade-out");
+                element.style.animation = "";
+            }
+
+            photo.classList.remove("is-visible");
+            const request = ++photoRequest;
+            const base = "./pic/" + encodeURIComponent(band.name);
+            function tryPhoto(index) {
+                if (request !== photoRequest) return;
+                if (index === extensions.length) {
+                    photo.removeAttribute("src");
+                    return;
+                }
+
+                const url = base + "." + extensions[index];
+                const image = new Image();
+                image.onload = () => {
+                    if (request !== photoRequest) return;
+                    photo.src = url;
+                    photo.classList.add("is-visible");
+                };
+                image.onerror = () => tryPhoto(index + 1);
+                image.src = url;
+            }
+            tryPhoto(0);
+        }
+
+        return { fadeOut, show, renderDetails };
+    }
+
+    function buildTimeline(entries, trackDuration = null) {
+        const originalDuration = entries.reduce((sum, entry) => sum + entry.duration, 0);
+        const duration = trackDuration ?? originalDuration;
+        let accumulated = 0;
+        let end = 0;
+        const segments = entries.map((entry, bandIndex) => {
+            const start = end;
+            accumulated += entry.duration;
+            end = accumulated;
+            if (trackDuration !== null) {
+                end = bandIndex === entries.length - 1 ? duration : (accumulated / originalDuration) * duration;
+            }
+            return { start, end, bandIndex };
+        });
+        return { duration, segments };
+    }
+
+    function createAxisRankTransition() {
+        let entering = [];
+        let exiting = [];
+        let startedAt = 0;
+        let enterDuration = 1;
+        let exitDuration = 1;
+        let outgoingOpacity = 0;
+
+        function change(ranks, remainingTime) {
+            const now = performance.now();
+            const previousProgress = Math.min(1, (now - startedAt) / enterDuration);
+            outgoingOpacity = 1 - (1 - previousProgress) ** 3;
+            exiting = entering;
+            entering = ranks;
+            startedAt = now;
+            enterDuration = Math.max(1, Math.min(490, remainingTime * 0.62));
+            exitDuration = Math.max(1, Math.min(240, remainingTime * 0.32));
+        }
+
+        function frame(still, sparks) {
+            const elapsed = performance.now() - startedAt;
+            return {
+                entering,
+                exiting,
+                enter: still ? 1 : Math.min(1, elapsed / enterDuration),
+                exit: still ? 1 : Math.min(1, elapsed / exitDuration),
+                outgoingOpacity,
+                sparks: sparks && !still,
+            };
+        }
+
+        return { change, frame };
+    }
+
+    function prepare(presets, name) {
+        const preset = presets[name];
+        const config = { ...presets.shared, ...preset.options };
+        config.TIMING_MODE ??= "fixed";
+        if (config.TIMING_MODE !== "fixed" && config.TIMING_MODE !== "music") {
+            throw new Error('TIMING_MODE 须为 "fixed" 或 "music"。');
+        }
+        config.DEFAULT_DURATION = Number(config.DEFAULT_DURATION ?? 5000);
+        if (!Number.isFinite(config.DEFAULT_DURATION) || config.DEFAULT_DURATION <= 0) {
+            throw new Error("DEFAULT_DURATION 须为大于 0 的毫秒数。");
+        }
+        const labels = config.DIM_NAMES;
+        if (!Array.isArray(labels) || labels.length < 3 ||
+            !Array.from(labels).every(label => typeof label === "string" && label.trim())) {
+            throw new Error("DIM_NAMES 至少要包含三个维度名称。");
+        }
+        config.DETAIL_METRICS ??= [];
+        if (!Array.isArray(config.DETAIL_METRICS) || config.DETAIL_METRICS.some(metric =>
+            typeof metric?.key !== "string" || !metric.key.trim() ||
+            typeof metric.label !== "string" || !metric.label.trim() ||
+            (metric.decimals != null && (!Number.isInteger(metric.decimals) || metric.decimals < 0 || metric.decimals > 20))
+        )) {
+            throw new Error("DETAIL_METRICS 需要有效的 key 和 label，小数位数须在 0 到 20 之间。");
+        }
+        const count = labels.length;
+        config.VERTEX_COUNT = count;
+        checkNumericArray(config.MIN_SCORES, count, "MIN_SCORES");
+        if (!Number.isFinite(config.IMAGE_MAX_SIZE) || config.IMAGE_MAX_SIZE <= 0) {
+            throw new Error("IMAGE_MAX_SIZE 必须是正数。");
+        }
+
+        if (config.REFERENCE_VALUES != null) {
+            checkNumericArray(config.REFERENCE_VALUES, count, "REFERENCE_VALUES");
+            const position = config.REFERENCE_POSITION;
+            if (!Number.isFinite(position) || position <= 0 || position > 1) {
+                throw new Error("REFERENCE_POSITION 必须大于 0 且不超过 1。");
+            }
+            config.BASE_MAX_SCORES = config.REFERENCE_VALUES.map((value, index) => {
+                const min = config.MIN_SCORES[index];
+                return min + (value - min) / position;
+            });
+        }
+        checkNumericArray(config.BASE_MAX_SCORES, count, "BASE_MAX_SCORES");
+        if (config.BASE_MAX_SCORES.some((max, index) => {
+            const span = max - config.MIN_SCORES[index];
+            return !Number.isFinite(span) || span <= 0;
+        })) {
+            throw new Error("每轴的参考值或外圈值必须大于该轴下限。");
+        }
+
+        if (!Array.isArray(preset.entries) || !preset.entries.length) {
+            throw new Error("entries 至少要包含一个展示条目。");
+        }
+        const entries = Array.from(preset.entries, entry => {
+            if (typeof entry?.name !== "string" || !entry.name.trim()) {
+                throw new Error("每个展示条目都需要 name。");
+            }
+            checkNumericArray(entry.points, count, entry.name + " 的 points");
+            return { ...entry, axisRanks: [], revenueRank: null };
+        });
+        if (config.SHOW_AXIS_RANKS !== false) assignAxisRanks(entries, count);
+        if (config.SHOW_REVENUE_RANK) assignRevenueRanks(entries);
+        if (config.SORT_BY_TOTAL_REVENUE) {
+            entries.sort((first, second) => {
+                const firstHasRevenue = Number.isFinite(first.totalRevenue);
+                const secondHasRevenue = Number.isFinite(second.totalRevenue);
+                if (!firstHasRevenue || !secondHasRevenue) return Number(secondHasRevenue) - Number(firstHasRevenue);
+                return first.totalRevenue - second.totalRevenue;
+            });
+        }
+
+        return { config, entries, mvp: preset.mvp ?? [] };
+    }
+
+    function traceRing(ctx, centerX, centerY, radius, count) {
+        ctx.beginPath();
+        for (let index = 0; index < count; index++) {
+            const angle = -Math.PI / 2 + index * (2 * Math.PI / count);
+            const x = centerX + radius * Math.cos(angle);
+            const y = centerY + radius * Math.sin(angle);
+            if (index === 0) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+        }
+        ctx.closePath();
+    }
+
+    function drawReferenceOutline(ctx, centerX, centerY, outerRadius, config) {
+        ctx.save();
+        traceRing(ctx, centerX, centerY, outerRadius * config.REFERENCE_POSITION, config.VERTEX_COUNT);
+        ctx.strokeStyle = "rgba(218, 226, 237, 0.88)";
+        ctx.lineWidth = 3;
+        ctx.setLineDash([9, 7]);
+        ctx.stroke();
+        ctx.restore();
+    }
+
+    function watchRadarCanvas(canvas, ctx, frame, timeline, size, onResize) {
+        function resize() {
+            const canvasRect = canvas.getBoundingClientRect();
+            const frameRect = frame.getBoundingClientRect();
+            if (!canvasRect.width || !canvasRect.height || !frameRect.width) return;
+
+            // 左栏维持原有逻辑坐标，整个视口使用独立的矩形像素缓冲区。
+            const scale = frameRect.width / size;
+            const density = (window.devicePixelRatio || 1) * (window.visualViewport?.scale ?? 1);
+            const bufferDensity = Math.min(
+                Math.max(density, 1 / scale),
+                4096 / Math.max(canvasRect.width, canvasRect.height)
+            );
+            const width = Math.max(1, Math.round(canvasRect.width * bufferDensity));
+            const height = Math.max(1, Math.round(canvasRect.height * bufferDensity));
+            if (canvas.width !== width) canvas.width = width;
+            if (canvas.height !== height) canvas.height = height;
+
+            const densityX = width / canvasRect.width;
+            const densityY = height / canvasRect.height;
+            const pixelScale = scale * densityX;
+            ctx.setTransform(
+                pixelScale, 0, 0, scale * densityY,
+                (frameRect.left - canvasRect.left) * densityX,
+                (frameRect.top - canvasRect.top) * densityY
+            );
+
+            const centerX = frameRect.left + frameRect.width / 2;
+            const centerY = frameRect.top + frameRect.height / 2;
+            const bottom = Math.min(canvasRect.bottom, timeline.getBoundingClientRect().top);
+            const plotPadding = 16;
+            onResize({
+                pixelScale,
+                plotRoom: {
+                    left: Math.max(0, (centerX - canvasRect.left - plotPadding) / scale),
+                    right: Math.max(0, (canvasRect.right - centerX - plotPadding) / scale),
+                    top: Math.max(0, (centerY - canvasRect.top - plotPadding) / scale),
+                    bottom: Math.max(0, (bottom - centerY - plotPadding) / scale),
+                },
+                labelBounds: {
+                    left: (canvasRect.left + 8 - frameRect.left) / scale,
+                    right: (canvasRect.right - 8 - frameRect.left) / scale,
+                    top: (canvasRect.top + 8 - frameRect.top) / scale,
+                    bottom: (bottom - 8 - frameRect.top) / scale,
+                },
+            });
+        }
+
+        function watchPixelRatio() {
+            const query = window.matchMedia("(resolution: " + (window.devicePixelRatio || 1) + "dppx)");
+            query.addEventListener("change", () => {
+                watchPixelRatio();
+                resize();
+            }, { once: true });
+        }
+
+        const observer = new ResizeObserver(resize);
+        observer.observe(canvas);
+        observer.observe(frame);
+        observer.observe(timeline);
+        window.addEventListener("resize", resize);
+        window.visualViewport?.addEventListener("resize", resize);
+        document.addEventListener("fullscreenchange", resize);
+        watchPixelRatio();
+        resize();
+    }
+
+    function fitRadarGeometry(config, scores, preferredRadius, room) {
+        let radius = preferredRadius;
+        let gridRadius = preferredRadius;
+        const step = 2 * Math.PI / config.VERTEX_COUNT;
+        const axes = scores.map((score, index) => {
+            const angle = -Math.PI / 2 + index * step;
+            const x = Math.cos(angle);
+            const y = Math.sin(angle);
+            const min = config.MIN_SCORES[index];
+            const span = config.BASE_MAX_SCORES[index] - min;
+            const ratio = Math.min(Number.MAX_VALUE, Math.max(0, (score - min) / span));
+
+            // 按各轴到视口边缘的距离折算外圈上限，网格与数据使用同一个比例。
+            const horizontalRoom = Math.abs(x) > 1e-8
+                ? (x < 0 ? room.left : room.right) / Math.abs(x) : Infinity;
+            const verticalRoom = Math.abs(y) > 1e-8
+                ? (y < 0 ? room.top : room.bottom) / Math.abs(y) : Infinity;
+            const axisRoom = Math.min(horizontalRoom, verticalRoom);
+            gridRadius = Math.min(gridRadius, axisRoom);
+            radius = Math.min(radius, axisRoom / Math.max(1, ratio));
+            return { x, y, ratio };
+        });
+        return { axes, radius, labelRadius: gridRadius };
+    }
+
+    function drawRankBadge(ctx, rank, x, y, size, bounds, pixelScale, opacity, scale, burst) {
+        const style = rankStyles[rank - 1];
+        if (!style || opacity <= 0.01) return;
+
+        ctx.save();
+        ctx.font = "bold " + size + 'px "Orbitron", sans-serif';
+        const width = ctx.measureText(style.text).width * scale;
+        const left = ctx.textAlign === "left" ? x : ctx.textAlign === "right" ? x - width : x - width / 2;
+        const fitLeft = Math.min(Math.max(left, bounds.left), Math.max(bounds.left, bounds.right - width));
+        const center = fitLeft - left + x;
+        ctx.translate(center, y);
+        ctx.scale(scale, scale);
+        ctx.globalAlpha *= opacity;
+        ctx.fillStyle = style.color;
+        ctx.shadowColor = style.color;
+        ctx.shadowBlur = (19 + (4 - rank) * 4 + (burst > 0 ? (1 - burst) * 15 : 0)) * pixelScale;
+        ctx.fillText(style.text, 0, 0);
+
+        if (burst > 0 && burst < 1) {
+            const centerOffset = (fitLeft + width / 2 - center) / scale;
+            const originalAlpha = ctx.globalAlpha;
+            ctx.shadowBlur = 10 * pixelScale;
+            for (let index = 0; index < 6; index++) {
+                const direction = index % 2 === 0 ? -1 : 1;
+                const distance = width / (2 * scale) + 4 + burst * (14 + index * 3);
+                const lift = ((index % 3) - 1) * (4 + burst * 6);
+                const particleSize = (2.6 - (index % 3) * 0.4) * (1 - burst * 0.6);
+                ctx.globalAlpha = originalAlpha * (1 - burst) * 0.86;
+                ctx.beginPath();
+                ctx.arc(centerOffset + direction * distance, lift, particleSize, 0, Math.PI * 2);
+                ctx.fill();
+            }
+        }
+        ctx.restore();
+    }
+
+    function drawAxisLabel(ctx, config, label) {
+        const { x, align, highlight, themeColor, name, score, rankMotion, axisIndex, bounds, pixelScale } = label;
+        const stacked = config.SHOW_SCORE_UNDER_NAME;
+        const offset = stacked ? 18 + highlight * 5 : 0;
+        const nameSize = config.LABEL_FONT_SIZE + highlight * 12;
+        const scoreSize = config.SCORE_FONT_SIZE + highlight * 12;
+        const rankSize = Math.round(config.LABEL_FONT_SIZE * 1.1);
+        const rankOffset = offset + (nameSize + rankSize) / 2 + 6;
+        // 给上浮的徽标和光晕预留空间。
+        const above = config.SHOW_AXIS_RANKS === false ? offset + nameSize / 2 : rankOffset + rankSize / 2 + 11;
+        const below = offset + (stacked ? scoreSize : nameSize) / 2;
+        const y = Math.min(Math.max(label.y, bounds.top + above), bounds.bottom - below);
+
+        ctx.save();
+        ctx.textBaseline = "middle";
+        ctx.textAlign = align;
+        if (rankMotion && config.SHOW_AXIS_RANKS !== false) {
+            const rankY = y - rankOffset;
+            const exit = rankMotion.exit;
+            const enter = 1 - (1 - rankMotion.enter) ** 3;
+            drawRankBadge(ctx, rankMotion.exiting[axisIndex], x, rankY - exit * 11,
+                rankSize, bounds, pixelScale, (1 - exit) * rankMotion.outgoingOpacity, 1 - exit * 0.17,
+                rankMotion.sparks ? exit : 0);
+            drawRankBadge(ctx, rankMotion.entering[axisIndex], x, rankY + (1 - enter) * 6,
+                rankSize, bounds, pixelScale, enter, 0.76 + enter * 0.24,
+                rankMotion.sparks ? rankMotion.enter : 0);
+        }
+
+        ctx.fillStyle = "#fff";
+        if (highlight > 0.01) {
+            ctx.shadowColor = themeColor;
+            ctx.shadowBlur = (15 + highlight * 15) * pixelScale;
+        }
+        ctx.font = "bold " + nameSize + 'px "Orbitron", "HarmonyOS Sans SC", sans-serif';
+        if (stacked) {
+            ctx.fillText(name, x, y - offset);
+            ctx.font = "normal " + scoreSize + 'px "Orbitron", sans-serif';
+            ctx.fillText(score, x, y + offset);
+        } else {
+            ctx.fillText(name + " " + score, x, y);
+        }
+        ctx.restore();
+    }
+
+    return {
+        prepare, buildTimeline, createBandPanel, createAxisRankTransition,
+        traceRing, drawReferenceOutline, watchRadarCanvas, fitRadarGeometry, drawAxisLabel,
+    };
+})();
