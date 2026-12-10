@@ -31,7 +31,6 @@ const RockRadarAudio = (() => {
 
     function create(intensity, getPlayback) {
         const audio = document.getElementById("bgMusic");
-        const button = document.getElementById("importMusic");
         const input = document.getElementById("musicFile");
         const status = document.getElementById("musicStatus");
         const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -46,6 +45,8 @@ const RockRadarAudio = (() => {
         let importedUrl = "";
         let cancelImport;
         let preparingIntro = false;
+        let currentTrackName = "";
+        let statusTimer;
 
         function prepareAnalysis() {
             // file:// 媒体资源可能被 Web Audio 静音。用户选取的 Blob 和同源 HTTP 音频可分析。
@@ -154,17 +155,36 @@ const RockRadarAudio = (() => {
             return levels;
         }
 
-        function showStatus(message) {
-            status.textContent = message;
-            status.title = message;
+        function setTrackName(name) {
+            clearTimeout(statusTimer);
+            currentTrackName = name;
+            status.textContent = name;
         }
 
-        button.addEventListener("click", () => input.click());
+        function showImportError() {
+            clearTimeout(statusTimer);
+            status.textContent = "无法播放音频，请重新选择";
+            statusTimer = setTimeout(() => {
+                status.textContent = currentTrackName;
+            }, 3000);
+        }
+
+        function showDefaultTrack() {
+            if (!importedUrl && audio.readyState >= 1) {
+                setTrackName(initialSource.pathname.split("/").pop());
+            }
+        }
+
+        function pickTrack() {
+            if (!document.fullscreenElement) input.click();
+        }
+
+        audio.addEventListener("loadedmetadata", showDefaultTrack);
+        showDefaultTrack();
         input.addEventListener("change", () => {
             const file = input.files[0];
             input.value = "";
             if (!file) return;
-            button.blur();
             cancelImport?.();
 
             // 先确认新文件可播放，避免选择失败时中断正在播放的音乐。
@@ -194,24 +214,24 @@ const RockRadarAudio = (() => {
                 if (previous) URL.revokeObjectURL(previous);
                 const position = wrap && Number.isFinite(duration) && duration > 0 ? seconds % duration : seconds;
                 seek(position);
-                showStatus(file.name);
+                setTrackName(file.name);
                 if (continuePlaying && !preparingIntro) play();
             }, listeners);
             probe.addEventListener("error", () => {
                 cancelImport();
-                showStatus("无法播放这段音频，请重新选择");
+                showImportError();
             }, listeners);
-            showStatus("读取音频中…");
             probe.preload = "auto";
             probe.src = url;
         });
         audio.addEventListener("error", () => {
             if (importedUrl && audio.currentSrc === importedUrl) {
-                showStatus("无法播放这段音频，请重新选择");
+                setTrackName("");
+                showImportError();
             }
         });
 
-        return { play, pause, toggle, seek, cueIntro, begin, updateSpectrum };
+        return { play, pause, toggle, seek, cueIntro, begin, updateSpectrum, pickTrack };
     }
 
     return { create };

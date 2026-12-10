@@ -13,6 +13,11 @@
             --theme-color: #00ffff;
             --bg-color-1: #0f1015;
             --bg-color-2: #1a1a2e;
+            --metric-unit-color: rgba(255, 255, 255, 0.64);
+            --music-top-space: calc(24px + env(safe-area-inset-top));
+            --timeline-height: 12px;
+            --timer-height: 16px;
+            --playback-bottom-space: calc(var(--timer-height) + var(--timeline-height) + env(safe-area-inset-bottom) + 4px);
         }
 
         * { margin: 0; padding: 0; box-sizing: border-box; }
@@ -62,20 +67,22 @@
             display: flex; 
             align-items: center; 
             justify-content: center; 
-            height: 100vh; 
-            padding: 1vh 1vw; 
+            height: 100vh;
+            height: 100dvh;
+            padding: var(--music-top-space) 1vw var(--playback-bottom-space);
         }
 
-        .container,
-        .band-info-box {
+        .container {
             touch-action: manipulation;
+            user-select: none;
+            -webkit-touch-callout: none;
         }
 
         .main-layout {
             display: flex;
             width: 98%;
             max-width: 1700px;
-            height: 94vh;
+            height: 100%;
             position: relative;
         }
 
@@ -83,6 +90,7 @@
             flex: 1.4;
             min-width: 0;
             position: relative;
+            overflow: hidden;
         }
 
         #radarCanvas {
@@ -97,7 +105,7 @@
             position: absolute;
             top: 50%;
             left: 50%;
-            width: min(160%, 1440px, 230vh);
+            width: min(168%, 1520px, 230vh);
             aspect-ratio: 1;
             transform: translate(-50%, -50%);
         }
@@ -114,11 +122,9 @@
 
 
         .progress-bar-container {
-            position: absolute;
-            bottom: -20px;
-            left: 0;
+            flex: 0 0 3px;
             width: 100%;
-            height: 3px;
+            margin-top: 6px;
             background: rgba(255,255,255,0.05);
         }
 
@@ -130,16 +136,20 @@
             width: 0%;
         }
 
-        /* 底部全局进度条 */
-        .global-timeline-container {
+        .playback-footer {
             position: fixed;
-            bottom: 0;
-            left: 0;
-            width: 100%;
-            height: 12px;
-            background: rgba(255, 255, 255, 0.05);
+            inset: auto 0 0;
+            padding-bottom: env(safe-area-inset-bottom);
             z-index: 100;
+            pointer-events: none;
+        }
+
+        .global-timeline-container {
+            position: relative;
+            height: var(--timeline-height);
+            background: rgba(255, 255, 255, 0.05);
             cursor: pointer;
+            pointer-events: auto;
         }
 
         .global-timeline-bar {
@@ -184,10 +194,12 @@
             z-index: 1002; /* 必须比粒子 canvas 还要高，才能挡住雷达 */
             transition: opacity 1s ease;
             pointer-events: none;
-            opacity: 1; 
+            opacity: 1;
             display: flex;
+            flex-direction: column;
             align-items: center;
             justify-content: center;
+            gap: 8px;
         }
 
         #introOverlay::after {
@@ -211,68 +223,51 @@
             100% { opacity: 0.2; }
         }
 
-        #introOverlay.started::after {
+        .intro-music-hint {
+            order: 1;
+            color: var(--metric-unit-color);
+            font-size: 0.8rem;
+        }
+
+        #introOverlay.started::after,
+        #introOverlay.started .intro-music-hint {
             display: none;
         }
 
         .session-timer {
-            position: fixed;
-            bottom: 20px;
-            right: 30px;
-            font-family: "Orbitron", sans-serif;
-            font-size: 0.9rem;
-            color: rgba(255,255,255,0.4);
-            letter-spacing: 2px;
-            z-index: 10;
+            padding-right: max(12px, env(safe-area-inset-right));
+            color: rgba(255, 255, 255, 0.55);
+            font: 0.75rem / var(--timer-height) "Orbitron", sans-serif;
+            letter-spacing: 1px;
+            text-align: right;
         }
 
-        .music-import {
+        .music-status {
             position: fixed;
-            top: 16px;
-            right: 24px;
+            top: calc(4px + env(safe-area-inset-top));
+            right: max(12px, env(safe-area-inset-right));
             z-index: 1003;
-            display: flex;
-            flex-direction: column;
-            align-items: flex-end;
-            gap: 6px;
-            max-width: min(320px, 65vw);
-        }
-
-        .music-import button {
-            padding: 7px 12px;
-            border: 1px solid rgba(255, 255, 255, 0.3);
-            border-radius: 8px;
-            color: inherit;
-            background: rgba(12, 15, 24, 0.88);
-            font: inherit;
-            font-size: 0.875rem;
-            cursor: pointer;
-        }
-
-        .music-import button:hover,
-        .music-import button:focus-visible {
-            border-color: var(--theme-color);
-        }
-
-        .music-import [role="status"] {
-            max-width: 100%;
+            max-width: min(420px, calc(100% - 24px));
             overflow: hidden;
             color: #e2e8f0;
             font-size: 0.75rem;
-            text-align: right;
+            line-height: 16px;
             text-overflow: ellipsis;
             text-shadow: 0 1px 4px #000;
             white-space: nowrap;
+            pointer-events: none;
         }
 
         /* 全屏模式下的 UI 隐藏 */
         :fullscreen body { cursor: none; }
-        :fullscreen .global-timeline-container,
-        :fullscreen #globalTimeline,
+        :fullscreen .playback-footer,
         :fullscreen .progress-bar-container,
-        :fullscreen .music-import,
-        :fullscreen .session-timer { 
-            display: none !important; 
+        :fullscreen .music-status {
+            display: none;
+        }
+
+        :fullscreen .container {
+            padding-block: 4px;
         }
 
         /* MVP 乐队底图容器 */
@@ -312,21 +307,19 @@
             opacity: 0; /* 仅逐渐消失 */
         }
     </style>
-    <link rel="stylesheet" href="radar-panel.css?v=20261210-responsive">
+    <link rel="stylesheet" href="radar-panel.css?v=20261210-compact">
 </head>
 <body>
     <audio id="bgMusic" src="music.mp3" preload="metadata"></audio>
-    <div id="introOverlay"></div>
-    <div class="music-import">
-        <button type="button" id="importMusic">导入音乐</button>
-        <input type="file" id="musicFile" accept="audio/*,.mp3,.wav,.m4a,.aac,.ogg,.opus,.flac" hidden>
-        <span id="musicStatus" role="status"></span>
+    <div id="introOverlay">
+        <span class="intro-music-hint">长按画面，松开后选择音乐</span>
     </div>
+    <input type="file" id="musicFile" accept="audio/*,.mp3,.wav,.m4a,.aac,.ogg,.opus,.flac" hidden>
+    <div id="musicStatus" class="music-status" role="status"></div>
 
     <div id="mvpBgContainer" class="mvp-bg-container"></div>
 
     <canvas id="particles-canvas"></canvas>
-    <div class="session-timer" id="sessionTimer">00:00:00</div>
 
     <div class="container">
         <div class="main-layout">
@@ -358,14 +351,17 @@
         </div>
     </div>
 
-    <div class="global-timeline-container" id="globalTimeline">
-        <div class="global-timeline-bar" id="globalBar"></div>
-        <div class="timeline-tooltip" id="timelineTooltip">00:00</div>
+    <div class="playback-footer">
+        <div class="session-timer" id="sessionTimer">00:00:00</div>
+        <div class="global-timeline-container" id="globalTimeline">
+            <div class="global-timeline-bar" id="globalBar"></div>
+            <div class="timeline-tooltip" id="timelineTooltip">00:00</div>
+        </div>
     </div>
 
     <script src="radar-config.js"></script>
-    <script src="radar-options.js?v=20261210-responsive"></script>
-    <script src="radar-audio.js"></script>
+    <script src="radar-options.js?v=20261210-compact"></script>
+    <script src="radar-audio.js?v=20261210-compact"></script>
     <script>
         const DEFAULT_COLOR_PRESETS = [
             { color: "#00ffff", bg1: "#001a1a", bg2: "#000d0d" }, // 青色系
@@ -572,7 +568,8 @@
         const globalTimeline = document.getElementById("globalTimeline");
         const timelineTooltip = document.getElementById("timelineTooltip");
         let radarViewport;
-        RockRadar.watchRadarCanvas(radarCanvas, ctx, radarFrame, globalTimeline, radarSize, viewport => {
+        const playbackFooter = document.querySelector(".playback-footer");
+        RockRadar.watchRadarCanvas(radarCanvas, ctx, radarFrame, playbackFooter, radarSize, viewport => {
             radarViewport = viewport;
         });
 
@@ -1044,6 +1041,9 @@
                     document.body.classList.add("particles-disabled");
                 }
             }
+            if (e.key.toLowerCase() === "m" && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
+                music.pickTrack();
+            }
             if (e.key === " ") {
                 if (e.target instanceof HTMLButtonElement) return;
                 e.preventDefault();
@@ -1057,7 +1057,7 @@
             }
         });
 
-        RockRadar.bindPlaybackGestures(document.querySelector(".container"), () => togglePlayback(true));
+        RockRadar.bindPlaybackGestures(document.querySelector(".container"), () => togglePlayback(true), music.pickTrack);
 
         function togglePlayback(startInGesture = false) {
             if (!isStarted) {

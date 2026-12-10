@@ -154,7 +154,7 @@
 }
 
 .band-detail-unit {
-    color: rgba(255, 255, 255, 0.64);
+    color: var(--metric-unit-color);
     font-size: clamp(0.5rem, min(4.15cqi, 2.15vh), 1rem);
     line-height: 1.15;
     text-align: left;
@@ -190,31 +190,25 @@
 }
 
 @media (orientation: portrait) and (max-width: 768px) {
-    body {
-        overflow-x: hidden;
-        overflow-y: auto;
+    :root {
+        --timeline-height: 14px;
+        --timer-height: 15px;
     }
 
     .container {
-        display: block;
-        height: auto;
-        min-height: 100dvh;
-        padding: max(60px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right))
-            calc(56px + env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+        padding-inline: max(12px, env(safe-area-inset-left)) max(12px, env(safe-area-inset-right));
     }
 
     .main-layout {
         flex-direction: column;
-        gap: clamp(8px, 3vw, 16px);
+        justify-content: center;
+        gap: clamp(4px, 0.9dvh, 8px);
         width: min(100%, 540px);
-        height: auto;
-        margin-inline: auto;
     }
 
     .left-panel {
-        flex: none;
-        aspect-ratio: 1.15;
-        overflow: hidden;
+        flex: 1 0 min(36dvh, 208px);
+        max-height: min(100vw, 56dvh);
     }
 
     #radarCanvas {
@@ -222,74 +216,77 @@
     }
 
     .radar-frame {
-        width: clamp(650px, 178%, 920px);
+        width: clamp(690px, 198%, 1050px);
     }
 
     .right-panel {
-        position: relative;
-        flex: none;
+        flex: 0 1 auto;
+        min-height: 0;
+        justify-content: flex-start;
         margin: 0;
         padding: 0;
     }
 
     .band-info-box {
-        overflow: visible;
-        gap: clamp(8px, 2.8vw, 16px);
-        padding: 5px clamp(5px, 2.4vw, 12px);
+        gap: clamp(5px, 1dvh, 9px);
+        padding: 4px clamp(6px, 2.2vw, 12px) 2px;
+    }
+
+    .band-identity {
+        grid-template-columns: auto minmax(0, 1fr) auto;
+        gap: clamp(7px, 2.7vw, 15px);
     }
 
     .band-photo-container {
-        width: min(100%, var(--band-photo-size, 380px), clamp(44px, 15vw, 84px));
+        grid-column: 1;
+        grid-row: 1;
+        width: min(var(--band-photo-size, 380px), clamp(32px, min(12vw, 8dvh), 66px));
+    }
+
+    .band-rank-block {
+        grid-column: 3;
+        grid-row: 1;
     }
 
     .band-rank-label {
-        font-size: clamp(0.72rem, 3.3vw, 1rem);
+        font-size: clamp(0.66rem, min(3.2vw, 2dvh), 0.9rem);
     }
 
     .band-rank {
-        font-size: clamp(1.65rem, 8vw, 3rem);
+        font-size: clamp(1.35rem, min(6.8vw, 4.6dvh), 2.4rem);
     }
 
     .band-name,
     .band-info-box:has(.band-details:not([hidden])) .band-name {
-        font-size: clamp(1.1rem, 5.4cqi, 2rem);
-        white-space: normal;
+        grid-column: 2;
+        grid-row: 1;
+        min-width: 0;
+        margin: -4px -6px;
+        padding: 4px 6px;
+        overflow: hidden;
+        font-size: clamp(1rem, min(4.8cqi, 3.2dvh), 1.65rem);
+        text-overflow: ellipsis;
+        white-space: nowrap;
     }
 
     .band-detail {
-        padding-block: clamp(5px, 1.45cqi, 8px);
+        padding-block: clamp(2px, 0.55dvh, 6px);
     }
 
     .band-detail dt {
-        font-size: clamp(0.87rem, 4.4cqi, 1.15rem);
+        font-size: clamp(0.8rem, min(4.1cqi, 2.55dvh), 1.15rem);
     }
 
     .band-detail-value {
-        font-size: clamp(1rem, 5.2cqi, 1.4rem);
+        font-size: clamp(0.92rem, min(4.8cqi, 2.9dvh), 1.4rem);
     }
 
     .band-detail-unit {
-        font-size: clamp(0.65rem, 3.1cqi, 0.85rem);
+        font-size: clamp(0.63rem, min(2.95cqi, 1.7dvh), 0.85rem);
     }
 
     .progress-bar-container {
-        bottom: -12px;
-    }
-
-    .global-timeline-container {
-        bottom: env(safe-area-inset-bottom);
-        height: 16px;
-    }
-
-    .session-timer {
-        right: max(12px, env(safe-area-inset-right));
-        bottom: calc(24px + env(safe-area-inset-bottom));
-    }
-
-    .music-import {
-        top: max(10px, env(safe-area-inset-top));
-        right: max(12px, env(safe-area-inset-right));
-        max-width: min(320px, calc(100% - 24px));
+        margin-top: 4px;
     }
 
     #introOverlay,
@@ -303,6 +300,7 @@
         animation: none;
     }
 
+    #introOverlay::after,
     .band-info-box .band-heading,
     .band-info-box .band-photo,
     .band-info-box .band-desc-container {

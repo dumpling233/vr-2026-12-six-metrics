@@ -59,7 +59,8 @@ const RockRadar = (() => {
 
         document.documentElement.style.setProperty("--band-photo-size", config.IMAGE_MAX_SIZE + "px");
 
-        const rows = config.DETAIL_METRICS.map(metric => {
+        const visibleMetrics = config.DETAIL_METRICS.filter(metric => metric.key !== "fansCount");
+        const rows = visibleMetrics.map(metric => {
             const row = document.createElement("div");
             const label = document.createElement("dt");
             const cell = document.createElement("dd");
@@ -114,7 +115,7 @@ const RockRadar = (() => {
         function show(band, animateDetails) {
             panel.hidden = false;
             name.textContent = band.name;
-            if (rows.length) name.title = band.name;
+            name.title = band.name;
             rankBlock.hidden = band.revenueRank === null;
             updateRevenueRank(rank, band.revenueRank);
             descContainer.hidden = !config.SHOW_DESC || !band.desc;
@@ -176,12 +177,50 @@ const RockRadar = (() => {
         return { duration, segments };
     }
 
-    function bindPlaybackGestures(scene, togglePlayback) {
+    function bindPlaybackGestures(scene, togglePlayback, pickTrack) {
         const controls = "a, button, input, select, textarea, [contenteditable]";
+        const longPressDuration = 500;
+        let mouseStart;
         let touchStart;
         let firstTap;
         let lastTouchEnd = -Infinity;
 
+        const distance = (from, to) => Math.hypot(to.clientX - from.clientX, to.clientY - from.clientY);
+
+        function chooseTrack(event) {
+            firstTap = undefined;
+            event.preventDefault();
+            // 在松开时打开选择器，触屏浏览器需要这次用户手势才能打开文件。
+            pickTrack();
+        }
+
+        scene.addEventListener("pointerdown", event => {
+            if (event.pointerType === "mouse" && event.button === 0 && !event.target.closest(controls)) {
+                mouseStart = event;
+            }
+        });
+        scene.addEventListener("pointermove", event => {
+            if (mouseStart && event.pointerId === mouseStart.pointerId && distance(mouseStart, event) > 12) {
+                mouseStart = undefined;
+            }
+        });
+        scene.addEventListener("pointerup", event => {
+            if (!mouseStart || event.pointerId !== mouseStart.pointerId || event.button !== 0) return;
+            const start = mouseStart;
+            mouseStart = undefined;
+            if (event.timeStamp - start.timeStamp >= longPressDuration && distance(start, event) <= 12) {
+                chooseTrack(event);
+            }
+        });
+        scene.addEventListener("pointercancel", event => {
+            if (event.pointerId === mouseStart?.pointerId) mouseStart = undefined;
+        });
+        scene.addEventListener("pointerleave", event => {
+            if (event.pointerId === mouseStart?.pointerId) mouseStart = undefined;
+        });
+        scene.addEventListener("contextmenu", event => {
+            if (touchStart || event.pointerType === "touch") event.preventDefault();
+        });
         scene.addEventListener("dblclick", event => {
             // 某些触屏浏览器也会为同一次手势生成鼠标双击。
             if (event.timeStamp - lastTouchEnd < 500 || event.target.closest(controls)) return;
@@ -198,26 +237,41 @@ const RockRadar = (() => {
             touchStart = { point: event.changedTouches[0], time: event.timeStamp };
         }, { passive: true });
 
+        scene.addEventListener("touchmove", event => {
+            if (touchStart && distance(touchStart.point, event.changedTouches[0]) > 14) {
+                touchStart = undefined;
+                firstTap = undefined;
+            }
+        }, { passive: true });
+
         scene.addEventListener("touchend", event => {
             lastTouchEnd = event.timeStamp;
             const start = touchStart;
             touchStart = undefined;
             const point = event.changedTouches[0];
             if (!start || event.touches.length || point.identifier !== start.point.identifier ||
-                event.timeStamp - start.time > 350 ||
-                Math.hypot(point.clientX - start.point.clientX, point.clientY - start.point.clientY) > 14) {
+                distance(start.point, point) > 14) {
                 firstTap = undefined;
                 return;
             }
 
-            if (firstTap && event.timeStamp - firstTap.time <= 450 &&
-                Math.hypot(point.clientX - firstTap.point.clientX, point.clientY - firstTap.point.clientY) <= 32) {
+            const duration = event.timeStamp - start.time;
+            if (duration >= longPressDuration) {
+                chooseTrack(event);
+                return;
+            }
+            if (duration > 350) {
+                firstTap = undefined;
+                return;
+            }
+
+            if (firstTap && event.timeStamp - firstTap.time <= 450 && distance(point, firstTap.point) <= 32) {
                 firstTap = undefined;
                 togglePlayback();
             } else {
                 firstTap = { point, time: event.timeStamp };
             }
-        }, { passive: true });
+        }, { passive: false });
 
         scene.addEventListener("touchcancel", () => {
             touchStart = undefined;
@@ -284,6 +338,21 @@ const RockRadar = (() => {
             throw new Error("DETAIL_METRICS 需要有效的 key 和 label，小数位数须在 0 到 20 之间。");
         }
         const count = labels.length;
+        if (config.DIM_UNITS == null) {
+            // 兼容旧预设尾部的全角或半角单位括号。
+            const parts = labels.map(label => {
+                const match = label.match(/^(.+?)\s*(?:（([^（）]+)）|\(([^()]+)\))\s*$/u);
+                const title = match?.[1].trim();
+                return title ? [title, (match[2] ?? match[3]).trim()] : [label, ""];
+            });
+            config.DIM_NAMES = parts.map(([title]) => title);
+            config.DIM_UNITS = parts.map(([, unit]) => unit);
+        } else if (!Array.isArray(config.DIM_UNITS) || config.DIM_UNITS.length !== count ||
+            !Array.from(config.DIM_UNITS).every(unit => typeof unit === "string")) {
+            throw new Error("DIM_UNITS 须与 DIM_NAMES 等长，每项填写单位或空字符串。");
+        } else {
+            config.DIM_UNITS = config.DIM_UNITS.map(unit => unit.trim());
+        }
         config.VERTEX_COUNT = count;
         checkNumericArray(config.MIN_SCORES, count, "MIN_SCORES");
         if (!Number.isFinite(config.IMAGE_MAX_SIZE) || config.IMAGE_MAX_SIZE <= 0) {
@@ -495,13 +564,14 @@ const RockRadar = (() => {
         };
     }
 
-    function watchRadarCanvas(canvas, ctx, frame, timeline, size, onResize) {
+    function watchRadarCanvas(canvas, ctx, frame, footer, size, onResize) {
         function resize() {
             const canvasRect = canvas.getBoundingClientRect();
             const frameRect = frame.getBoundingClientRect();
             if (!canvasRect.width || !canvasRect.height || !frameRect.width) return;
 
-            const isStacked = getComputedStyle(canvas).position === "absolute";
+            const style = getComputedStyle(canvas);
+            const isStacked = style.position === "absolute";
             const scale = frameRect.width / size;
             const { densityX, densityY } = resizeCanvasBuffer(canvas, canvasRect.width, canvasRect.height, 1 / scale);
             const pixelScale = scale * densityX;
@@ -513,24 +583,28 @@ const RockRadar = (() => {
 
             const centerX = frameRect.left + frameRect.width / 2;
             const centerY = frameRect.top + frameRect.height / 2;
-            const timelineRect = timeline.getBoundingClientRect();
-            const bottom = isStacked || !timelineRect.height ? canvasRect.bottom : Math.min(canvasRect.bottom, timelineRect.top);
-            const plotPadding = isStacked ? 22 : 16;
+            const footerRect = footer.getBoundingClientRect();
+            const top = Math.max(canvasRect.top, frame.parentElement.getBoundingClientRect().top);
+            const bottom = isStacked || !footerRect.height ? canvasRect.bottom : Math.min(canvasRect.bottom, footerRect.top);
+            const plotPadding = isStacked ? 18 : 16;
+            const stackedLabelSpace = Math.min(canvasRect.height * 0.23, 140 * scale);
+            const stackedRadius = Math.min(canvasRect.width * 0.34, canvasRect.height / 2 - stackedLabelSpace);
             onResize({
                 pixelScale,
-                preferredRadiusLimit: isStacked ? canvasRect.width * 0.29 / scale : Infinity,
+                preferredRadiusLimit: isStacked ? stackedRadius / scale : Infinity,
                 plotRoom: {
                     left: Math.max(0, (centerX - canvasRect.left - plotPadding) / scale),
                     right: Math.max(0, (canvasRect.right - centerX - plotPadding) / scale),
-                    top: Math.max(0, (centerY - canvasRect.top - plotPadding) / scale),
+                    top: Math.max(0, (centerY - top - plotPadding) / scale),
                     bottom: Math.max(0, (bottom - centerY - plotPadding) / scale),
                 },
                 labelBounds: {
                     left: (canvasRect.left + 8 - frameRect.left) / scale,
                     right: (canvasRect.right - 8 - frameRect.left) / scale,
-                    top: (canvasRect.top + 8 - frameRect.top) / scale,
+                    top: (top + 8 - frameRect.top) / scale,
                     bottom: (bottom - 8 - frameRect.top) / scale,
                     containHorizontally: isStacked,
+                    unitColor: style.getPropertyValue("--metric-unit-color").trim(),
                 },
             });
         }
@@ -538,7 +612,7 @@ const RockRadar = (() => {
         const observer = new ResizeObserver(resize);
         observer.observe(canvas);
         observer.observe(frame);
-        observer.observe(timeline);
+        observer.observe(footer);
         watchCanvasDensity(resize);
         resize();
     }
@@ -622,20 +696,29 @@ const RockRadar = (() => {
         ctx.textAlign = align;
         const nameFont = "bold " + nameSize + 'px "Orbitron", "HarmonyOS Sans SC", sans-serif';
         const scoreFont = "normal " + scoreSize + 'px "Orbitron", sans-serif';
-        const primaryText = stacked ? name : name + " " + score;
+        const unit = config.DIM_UNITS[axisIndex];
+        const unitSize = Math.round(nameSize * 0.64);
+        const unitFont = unitSize + 'px "HarmonyOS Sans SC", sans-serif';
+        const primaryText = stacked || unit ? name : name + " " + score;
+        const unitGap = unit ? nameSize * 0.19 : 0;
+        const scoreGap = !stacked && unit ? nameSize * 0.34 : 0;
+
+        ctx.font = nameFont;
+        const nameWidth = ctx.measureText(primaryText).width;
+        ctx.font = unitFont;
+        const unitWidth = unit ? ctx.measureText(unit).width : 0;
+        ctx.font = stacked ? scoreFont : nameFont;
+        const scoreWidth = stacked || unit ? ctx.measureText(score).width : 0;
+        const labelWidth = nameWidth + unitGap + unitWidth;
+        const rowWidth = stacked ? labelWidth : labelWidth + scoreGap + scoreWidth;
+        const contentWidth = stacked ? Math.max(rowWidth, scoreWidth) : rowWidth;
+        const anchor = align === "left" ? 0 : align === "right" ? 1 : 0.5;
         let x = label.x;
-        let maxWidth = Number.MAX_VALUE;
-        if (bounds.containHorizontally) {
-            maxWidth = bounds.right - bounds.left;
-            ctx.font = nameFont;
-            let contentWidth = ctx.measureText(primaryText).width;
-            if (stacked) {
-                ctx.font = scoreFont;
-                contentWidth = Math.max(contentWidth, ctx.measureText(score).width);
-            }
-            contentWidth = Math.min(contentWidth, maxWidth);
-            const leftInset = align === "left" ? 0 : align === "right" ? contentWidth : contentWidth / 2;
-            x = Math.max(bounds.left + leftInset, Math.min(x, bounds.right - contentWidth + leftInset));
+        let textScale = 1;
+        if (bounds.containHorizontally && contentWidth > 0) {
+            textScale = Math.min(1, Math.max(1, bounds.right - bounds.left) / contentWidth);
+            const width = contentWidth * textScale;
+            x = Math.max(bounds.left + width * anchor, Math.min(x, bounds.right - width * (1 - anchor)));
         }
 
         if (rankMotion && config.SHOW_AXIS_RANKS !== false) {
@@ -655,11 +738,23 @@ const RockRadar = (() => {
             ctx.shadowColor = themeColor;
             ctx.shadowBlur = (15 + highlight * 15) * pixelScale;
         }
+        ctx.translate(x, y);
+        ctx.scale(textScale, 1);
+        ctx.textAlign = "left";
         ctx.font = nameFont;
-        ctx.fillText(primaryText, x, y - offset, maxWidth);
+        const rowLeft = -rowWidth * anchor;
+        ctx.fillText(primaryText, rowLeft, -offset);
         if (stacked) {
             ctx.font = scoreFont;
-            ctx.fillText(score, x, y + offset, maxWidth);
+            ctx.fillText(score, -scoreWidth * anchor, offset);
+        } else if (unit) {
+            ctx.fillText(score, rowLeft + labelWidth + scoreGap, 0);
+        }
+        if (unit) {
+            ctx.font = unitFont;
+            ctx.fillStyle = bounds.unitColor;
+            ctx.shadowBlur = 0;
+            ctx.fillText(unit, rowLeft + nameWidth + unitGap, -offset + (nameSize - unitSize) * 0.45);
         }
         ctx.restore();
     }
