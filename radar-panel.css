@@ -189,7 +189,120 @@
         transform calc(0.5s * var(--band-motion-scale, 1)) ease-in;
 }
 
+@media (orientation: portrait) and (max-width: 768px) {
+    body {
+        overflow-x: hidden;
+        overflow-y: auto;
+    }
+
+    .container {
+        display: block;
+        height: auto;
+        min-height: 100dvh;
+        padding: max(60px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right))
+            calc(56px + env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+    }
+
+    .main-layout {
+        flex-direction: column;
+        gap: clamp(8px, 3vw, 16px);
+        width: min(100%, 540px);
+        height: auto;
+        margin-inline: auto;
+    }
+
+    .left-panel {
+        flex: none;
+        aspect-ratio: 1.15;
+        overflow: hidden;
+    }
+
+    #radarCanvas {
+        position: absolute;
+    }
+
+    .radar-frame {
+        width: clamp(650px, 178%, 920px);
+    }
+
+    .right-panel {
+        position: relative;
+        flex: none;
+        margin: 0;
+        padding: 0;
+    }
+
+    .band-info-box {
+        overflow: visible;
+        gap: clamp(8px, 2.8vw, 16px);
+        padding: 5px clamp(5px, 2.4vw, 12px);
+    }
+
+    .band-photo-container {
+        width: min(100%, var(--band-photo-size, 380px), clamp(44px, 15vw, 84px));
+    }
+
+    .band-rank-label {
+        font-size: clamp(0.72rem, 3.3vw, 1rem);
+    }
+
+    .band-rank {
+        font-size: clamp(1.65rem, 8vw, 3rem);
+    }
+
+    .band-name,
+    .band-info-box:has(.band-details:not([hidden])) .band-name {
+        font-size: clamp(1.1rem, 5.4cqi, 2rem);
+        white-space: normal;
+    }
+
+    .band-detail {
+        padding-block: clamp(5px, 1.45cqi, 8px);
+    }
+
+    .band-detail dt {
+        font-size: clamp(0.87rem, 4.4cqi, 1.15rem);
+    }
+
+    .band-detail-value {
+        font-size: clamp(1rem, 5.2cqi, 1.4rem);
+    }
+
+    .band-detail-unit {
+        font-size: clamp(0.65rem, 3.1cqi, 0.85rem);
+    }
+
+    .progress-bar-container {
+        bottom: -12px;
+    }
+
+    .global-timeline-container {
+        bottom: env(safe-area-inset-bottom);
+        height: 16px;
+    }
+
+    .session-timer {
+        right: max(12px, env(safe-area-inset-right));
+        bottom: calc(24px + env(safe-area-inset-bottom));
+    }
+
+    .music-import {
+        top: max(10px, env(safe-area-inset-top));
+        right: max(12px, env(safe-area-inset-right));
+        max-width: min(320px, calc(100% - 24px));
+    }
+
+    #introOverlay,
+    .mvp-bg-container {
+        height: 100dvh;
+    }
+}
+
 @media (prefers-reduced-motion: reduce) {
+    body {
+        animation: none;
+    }
+
     .band-info-box .band-heading,
     .band-info-box .band-photo,
     .band-info-box .band-desc-container {

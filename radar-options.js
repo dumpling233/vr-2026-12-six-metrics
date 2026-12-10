@@ -355,26 +355,155 @@ const RockRadar = (() => {
         ctx.restore();
     }
 
+    function resizeCanvasBuffer(canvas, width, height, minimumDensity = 1) {
+        const density = (window.devicePixelRatio || 1) * (window.visualViewport?.scale ?? 1);
+        const bufferDensity = Math.min(Math.max(density, minimumDensity), 4096 / Math.max(width, height));
+        const bufferWidth = Math.max(1, Math.round(width * bufferDensity));
+        const bufferHeight = Math.max(1, Math.round(height * bufferDensity));
+        if (canvas.width !== bufferWidth) canvas.width = bufferWidth;
+        if (canvas.height !== bufferHeight) canvas.height = bufferHeight;
+        return { densityX: bufferWidth / width, densityY: bufferHeight / height };
+    }
+
+    function watchCanvasDensity(resize) {
+        function watchPixelRatio() {
+            const query = window.matchMedia("(resolution: " + (window.devicePixelRatio || 1) + "dppx)");
+            query.addEventListener("change", () => {
+                watchPixelRatio();
+                resize();
+            }, { once: true });
+        }
+
+        window.addEventListener("resize", resize);
+        window.visualViewport?.addEventListener("resize", resize);
+        document.addEventListener("fullscreenchange", resize);
+        watchPixelRatio();
+    }
+
+    function createParticleField(canvas, config, colorWithAlpha) {
+        const ctx = canvas.getContext("2d");
+        const viewport = window.visualViewport;
+        const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+        const sparks = [];
+        const nebulae = [];
+        let width, height, effectScale, aspectScale;
+
+        class Particle {
+            constructor(near) {
+                this.near = near;
+                this.reset(true);
+            }
+
+            reset(initial = false) {
+                const fromTop = Math.random() > 0.5;
+                const edgeOffset = 100 * effectScale / height;
+                this.x = Math.random();
+                this.y = fromTop ? -edgeOffset : 1 + edgeOffset;
+                if (initial) this.y = Math.random();
+                this.vx = (Math.random() - 0.5) * (this.near ? 1 : 0.5);
+                const verticalSpeed = this.near ? Math.random() * 1.5 + 0.5 : Math.random() * 0.4 + 0.2;
+                this.vy = (fromTop ? 1 : -1) * verticalSpeed;
+                this.size = this.near ? Math.random() * 2 + 1 : Math.random() * 5 + 5;
+            }
+
+            draw(sound, fade, frameStep, coreColor, glowColor) {
+                const depth = this.near ? 1 : 0.45;
+                const speed = (1 + sound.bass * 0.6 * depth) * frameStep;
+                this.x += this.vx * speed / width;
+                this.y += this.vy * speed / height;
+                const life = Math.abs(2 * this.y - 1);
+                const edgeOffset = 150 * effectScale / height;
+                if (life <= 0.05 || this.y < -edgeOffset || this.y > 1 + edgeOffset) {
+                    if (frameStep > 0) this.reset();
+                    return;
+                }
+
+                const spread = (sound.bass * 0.04 + sound.pulse * 0.12) * depth * aspectScale;
+                const x = (this.x + (this.x - 0.5) * spread) * width;
+                const y = (this.y + (this.y - 0.5) * spread) * height;
+                const brightness = 1 + (sound.mid * 0.28 + sound.treble * 0.6) * depth;
+                const size = this.size * effectScale;
+                const bloom = size * (this.near ? 10 : 15) * config.PARTICLE_SIZE_MULT;
+                const radius = bloom * (1 + (sound.mid * 0.32 + sound.pulse * 0.2) * depth);
+                const opacity = (this.near ? 0.9 : 0.25) * config.PARTICLE_OPACITY_MULT;
+
+                ctx.globalAlpha = Math.min(1, life * opacity * fade * brightness);
+                if (radius > 0) {
+                    const gradient = ctx.createRadialGradient(x, y, 0, x, y, radius);
+                    gradient.addColorStop(0, coreColor);
+                    gradient.addColorStop(0.3, glowColor);
+                    gradient.addColorStop(1, "transparent");
+                    ctx.fillStyle = gradient;
+                    ctx.beginPath();
+                    ctx.arc(x, y, radius, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+                if (this.near) {
+                    ctx.fillStyle = "#fff";
+                    ctx.beginPath();
+                    ctx.arc(x, y, size * (1 + sound.treble * 0.18), 0, Math.PI * 2);
+                    ctx.fill();
+                }
+            }
+        }
+
+        function moveWithViewport() {
+            if (viewport) canvas.style.transform = `translate(${viewport.offsetLeft}px, ${viewport.offsetTop}px)`;
+        }
+
+        function resize() {
+            const visibleWidth = viewport?.width ?? document.documentElement.clientWidth;
+            const visibleHeight = viewport?.height ?? document.documentElement.clientHeight;
+            if (!visibleWidth || !visibleHeight) return;
+            width = visibleWidth;
+            height = visibleHeight;
+            canvas.style.width = width + "px";
+            canvas.style.height = height + "px";
+            moveWithViewport();
+
+            const { densityX, densityY } = resizeCanvasBuffer(canvas, width, height);
+            ctx.setTransform(densityX, 0, 0, densityY, 0, 0);
+
+            // 尺寸以可见画面的短边为基准，窄长画面再收敛光晕范围。
+            aspectScale = Math.sqrt(Math.min(1, width / height));
+            effectScale = Math.min(1, Math.min(width, height) * aspectScale / 900);
+            const populationScale = Math.min(1.4, Math.sqrt(width * height / (1440 * 900)));
+            const sparkCount = Math.max(1, Math.round(50 * populationScale));
+            const nebulaCount = Math.max(1, Math.round(25 * populationScale));
+            if (sparks.length > sparkCount) sparks.length = sparkCount;
+            if (nebulae.length > nebulaCount) nebulae.length = nebulaCount;
+            while (sparks.length < sparkCount) sparks.push(new Particle(true));
+            while (nebulae.length < nebulaCount) nebulae.push(new Particle(false));
+        }
+
+        watchCanvasDensity(resize);
+        viewport?.addEventListener("scroll", moveWithViewport);
+        resize();
+
+        return {
+            render(sound, themeColor, fade, deltaTime) {
+                if (!width) return;
+                ctx.clearRect(0, 0, width, height);
+                if (fade <= 0) return;
+                const frameStep = reduceMotion.matches ? 0 : effectScale * Math.min(deltaTime, 50) / (1000 / 60);
+                const coreColor = colorWithAlpha(themeColor, 0.7);
+                const glowColor = colorWithAlpha(themeColor, 0.2);
+                for (const particle of sparks) particle.draw(sound, fade, frameStep, coreColor, glowColor);
+                for (const particle of nebulae) particle.draw(sound, fade, frameStep, coreColor, glowColor);
+                ctx.globalAlpha = 1;
+            },
+        };
+    }
+
     function watchRadarCanvas(canvas, ctx, frame, timeline, size, onResize) {
         function resize() {
             const canvasRect = canvas.getBoundingClientRect();
             const frameRect = frame.getBoundingClientRect();
             if (!canvasRect.width || !canvasRect.height || !frameRect.width) return;
 
-            // 左栏维持原有逻辑坐标，整个视口使用独立的矩形像素缓冲区。
+            const isStacked = getComputedStyle(canvas).position === "absolute";
             const scale = frameRect.width / size;
-            const density = (window.devicePixelRatio || 1) * (window.visualViewport?.scale ?? 1);
-            const bufferDensity = Math.min(
-                Math.max(density, 1 / scale),
-                4096 / Math.max(canvasRect.width, canvasRect.height)
-            );
-            const width = Math.max(1, Math.round(canvasRect.width * bufferDensity));
-            const height = Math.max(1, Math.round(canvasRect.height * bufferDensity));
-            if (canvas.width !== width) canvas.width = width;
-            if (canvas.height !== height) canvas.height = height;
-
-            const densityX = width / canvasRect.width;
-            const densityY = height / canvasRect.height;
+            const { densityX, densityY } = resizeCanvasBuffer(canvas, canvasRect.width, canvasRect.height, 1 / scale);
             const pixelScale = scale * densityX;
             ctx.setTransform(
                 pixelScale, 0, 0, scale * densityY,
@@ -384,10 +513,12 @@ const RockRadar = (() => {
 
             const centerX = frameRect.left + frameRect.width / 2;
             const centerY = frameRect.top + frameRect.height / 2;
-            const bottom = Math.min(canvasRect.bottom, timeline.getBoundingClientRect().top);
-            const plotPadding = 16;
+            const timelineRect = timeline.getBoundingClientRect();
+            const bottom = isStacked || !timelineRect.height ? canvasRect.bottom : Math.min(canvasRect.bottom, timelineRect.top);
+            const plotPadding = isStacked ? 22 : 16;
             onResize({
                 pixelScale,
+                preferredRadiusLimit: isStacked ? canvasRect.width * 0.29 / scale : Infinity,
                 plotRoom: {
                     left: Math.max(0, (centerX - canvasRect.left - plotPadding) / scale),
                     right: Math.max(0, (canvasRect.right - centerX - plotPadding) / scale),
@@ -399,26 +530,16 @@ const RockRadar = (() => {
                     right: (canvasRect.right - 8 - frameRect.left) / scale,
                     top: (canvasRect.top + 8 - frameRect.top) / scale,
                     bottom: (bottom - 8 - frameRect.top) / scale,
+                    containHorizontally: isStacked,
                 },
             });
-        }
-
-        function watchPixelRatio() {
-            const query = window.matchMedia("(resolution: " + (window.devicePixelRatio || 1) + "dppx)");
-            query.addEventListener("change", () => {
-                watchPixelRatio();
-                resize();
-            }, { once: true });
         }
 
         const observer = new ResizeObserver(resize);
         observer.observe(canvas);
         observer.observe(frame);
         observer.observe(timeline);
-        window.addEventListener("resize", resize);
-        window.visualViewport?.addEventListener("resize", resize);
-        document.addEventListener("fullscreenchange", resize);
-        watchPixelRatio();
+        watchCanvasDensity(resize);
         resize();
     }
 
@@ -484,7 +605,7 @@ const RockRadar = (() => {
     }
 
     function drawAxisLabel(ctx, config, label) {
-        const { x, align, highlight, themeColor, name, score, rankMotion, axisIndex, bounds, pixelScale } = label;
+        const { align, highlight, themeColor, name, score, rankMotion, axisIndex, bounds, pixelScale } = label;
         const stacked = config.SHOW_SCORE_UNDER_NAME;
         const offset = stacked ? 18 + highlight * 5 : 0;
         const nameSize = config.LABEL_FONT_SIZE + highlight * 12;
@@ -499,6 +620,24 @@ const RockRadar = (() => {
         ctx.save();
         ctx.textBaseline = "middle";
         ctx.textAlign = align;
+        const nameFont = "bold " + nameSize + 'px "Orbitron", "HarmonyOS Sans SC", sans-serif';
+        const scoreFont = "normal " + scoreSize + 'px "Orbitron", sans-serif';
+        const primaryText = stacked ? name : name + " " + score;
+        let x = label.x;
+        let maxWidth = Number.MAX_VALUE;
+        if (bounds.containHorizontally) {
+            maxWidth = bounds.right - bounds.left;
+            ctx.font = nameFont;
+            let contentWidth = ctx.measureText(primaryText).width;
+            if (stacked) {
+                ctx.font = scoreFont;
+                contentWidth = Math.max(contentWidth, ctx.measureText(score).width);
+            }
+            contentWidth = Math.min(contentWidth, maxWidth);
+            const leftInset = align === "left" ? 0 : align === "right" ? contentWidth : contentWidth / 2;
+            x = Math.max(bounds.left + leftInset, Math.min(x, bounds.right - contentWidth + leftInset));
+        }
+
         if (rankMotion && config.SHOW_AXIS_RANKS !== false) {
             const rankY = y - rankOffset;
             const exit = rankMotion.exit;
@@ -516,19 +655,17 @@ const RockRadar = (() => {
             ctx.shadowColor = themeColor;
             ctx.shadowBlur = (15 + highlight * 15) * pixelScale;
         }
-        ctx.font = "bold " + nameSize + 'px "Orbitron", "HarmonyOS Sans SC", sans-serif';
+        ctx.font = nameFont;
+        ctx.fillText(primaryText, x, y - offset, maxWidth);
         if (stacked) {
-            ctx.fillText(name, x, y - offset);
-            ctx.font = "normal " + scoreSize + 'px "Orbitron", sans-serif';
-            ctx.fillText(score, x, y + offset);
-        } else {
-            ctx.fillText(name + " " + score, x, y);
+            ctx.font = scoreFont;
+            ctx.fillText(score, x, y + offset, maxWidth);
         }
         ctx.restore();
     }
 
     return {
         prepare, buildTimeline, createBandPanel, bindPlaybackGestures, createAxisRankTransition,
-        traceRing, drawReferenceOutline, watchRadarCanvas, fitRadarGeometry, drawAxisLabel,
+        traceRing, drawReferenceOutline, watchRadarCanvas, fitRadarGeometry, drawAxisLabel, createParticleField,
     };
 })();

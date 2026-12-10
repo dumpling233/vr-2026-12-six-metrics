@@ -4,7 +4,6 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>2026 年 12 月 VR 月报 - Rock Radar</title>
-    <link rel="stylesheet" href="radar-panel.css">
     <style>
         @import url("https://fonts.googleapis.com/css2?family=Orbitron:wght@500;700;900&display=swap");
         /* 引入鸿蒙字体 (使用更稳定的全局地址) */
@@ -46,7 +45,7 @@
         #particles-canvas {
             position: fixed;
             top: 0; left: 0;
-            width: 100vw; height: 100vh;
+            width: 100%; height: 100%;
             z-index: 1005; /* 初始置顶以显示粒子 */
             pointer-events: none;
         }
@@ -313,6 +312,7 @@
             opacity: 0; /* 仅逐渐消失 */
         }
     </style>
+    <link rel="stylesheet" href="radar-panel.css?v=20261210-responsive">
 </head>
 <body>
     <audio id="bgMusic" src="music.mp3" preload="metadata"></audio>
@@ -329,9 +329,9 @@
     <div class="session-timer" id="sessionTimer">00:00:00</div>
 
     <div class="container">
-        <canvas id="radarCanvas"></canvas>
         <div class="main-layout">
             <div class="left-panel">
+                <canvas id="radarCanvas"></canvas>
                 <div class="radar-frame" aria-hidden="true"></div>
             </div>
             <div class="right-panel">
@@ -364,7 +364,7 @@
     </div>
 
     <script src="radar-config.js"></script>
-    <script src="radar-options.js?v=20261210"></script>
+    <script src="radar-options.js?v=20261210-responsive"></script>
     <script src="radar-audio.js"></script>
     <script>
         const DEFAULT_COLOR_PRESETS = [
@@ -566,89 +566,15 @@
         const radarSize = 1600;
         const ctx = radarCanvas.getContext("2d");
         const pCanvas = document.getElementById("particles-canvas");
-        const pCtx = pCanvas.getContext("2d");
+        const particleField = RockRadar.createParticleField(pCanvas, CONFIG, hexToRgbA);
         const progressBar = document.getElementById("progressBar");
         const globalBar = document.getElementById("globalBar");
         const globalTimeline = document.getElementById("globalTimeline");
         const timelineTooltip = document.getElementById("timelineTooltip");
-        let particles = [];
         let radarViewport;
-        
-        function resizeCanvas() {
-            pCanvas.width = window.innerWidth;
-            pCanvas.height = window.innerHeight;
-        }
-        window.addEventListener("resize", resizeCanvas);
-        document.addEventListener("fullscreenchange", resizeCanvas);
-        resizeCanvas();
         RockRadar.watchRadarCanvas(radarCanvas, ctx, radarFrame, globalTimeline, radarSize, viewport => {
             radarViewport = viewport;
         });
-
-        class Particle {
-            constructor(type = "normal") { 
-                this.type = type; 
-                this.reset(true); 
-            }
-            reset(init = false) {
-                this.x = Math.random() * pCanvas.width;
-                this.isTop = Math.random() > 0.5;
-                this.y = this.isTop ? -100 : pCanvas.height + 100;
-                if (init) this.y = Math.random() * pCanvas.height;
-                
-                if (this.type === "normal") {
-                    this.vy = (this.isTop ? 1 : -1) * (Math.random() * 1.5 + 0.5);
-                    this.vx = (Math.random() - 0.5) * 1;
-                    this.size = Math.random() * 2 + 1;
-                    this.bloomMult = 10 * CONFIG.PARTICLE_SIZE_MULT; 
-                    this.alphaMult = 0.9 * CONFIG.PARTICLE_OPACITY_MULT;
-                } else {
-                    this.vy = (this.isTop ? 1 : -1) * (Math.random() * 0.4 + 0.2); 
-                    this.vx = (Math.random() - 0.5) * 0.5;
-                    this.size = Math.random() * 5 + 5; 
-                    this.bloomMult = 15 * CONFIG.PARTICLE_SIZE_MULT; 
-                    this.alphaMult = 0.25 * CONFIG.PARTICLE_OPACITY_MULT; 
-                }
-            }
-            update(sound) {
-                const depth = this.type === "normal" ? 1 : 0.45;
-                const speed = 1 + sound.bass * 0.6 * depth;
-                this.x += this.vx * speed;
-                this.y += this.vy * speed;
-                let dist = Math.abs(this.y - pCanvas.height/2) / (pCanvas.height/2);
-                this.life = dist;
-                if (this.life <= 0.05 || this.y < -150 || this.y > pCanvas.height + 150) this.reset();
-            }
-            draw(sound) {
-                const near = this.type === "normal";
-                const depth = near ? 1 : 0.45;
-                const spread = (sound.bass * 0.04 + sound.pulse * 0.12) * depth;
-                const x = this.x + (this.x - pCanvas.width / 2) * spread;
-                const y = this.y + (this.y - pCanvas.height / 2) * spread;
-                const brightness = 1 + (sound.mid * 0.28 + sound.treble * 0.6) * depth;
-                const gradSize = this.size * this.bloomMult * (1 + (sound.mid * 0.32 + sound.pulse * 0.2) * depth);
-
-                pCtx.save();
-                pCtx.globalAlpha = Math.min(1, Math.max(0, this.life * this.alphaMult * particleFadeLevel * brightness));
-                const gradient = pCtx.createRadialGradient(x, y, 0, x, y, gradSize);
-                gradient.addColorStop(0, hexToRgbA(currentThemeColor, 0.7));
-                gradient.addColorStop(0.3, hexToRgbA(currentThemeColor, 0.2));
-                gradient.addColorStop(1, "transparent");
-                pCtx.fillStyle = gradient;
-                pCtx.beginPath();
-                pCtx.arc(x, y, gradSize, 0, Math.PI * 2);
-                pCtx.fill();
-                if (near) {
-                    pCtx.fillStyle = "#fff";
-                    pCtx.beginPath();
-                    pCtx.arc(x, y, this.size * (1 + sound.treble * 0.18), 0, Math.PI * 2);
-                    pCtx.fill();
-                }
-                pCtx.restore();
-            }
-        }
-        for(let i = 0; i < 50; i++) particles.push(new Particle("normal"));
-        for(let i = 0; i < 25; i++) particles.push(new Particle("nebula"));
 
         function hexToRgbA(hex, alpha) {
             const result = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex);
@@ -842,11 +768,11 @@
          */
         function drawRadar(sound) {
             if (!radarViewport) return;
-            const { pixelScale, plotRoom, labelBounds } = radarViewport;
+            const { pixelScale, plotRoom, labelBounds, preferredRadiusLimit } = radarViewport;
             const centerX = radarSize / 2;
             const centerY = centerX;
             const { axes, radius: maxR, labelRadius } = RockRadar.fitRadarGeometry(
-                CONFIG, currentScores, 400 * CONFIG.RADAR_SCALE, plotRoom
+                CONFIG, currentScores, Math.min(400 * CONFIG.RADAR_SCALE, preferredRadiusLimit), plotRoom
             );
 
             ctx.save();
@@ -952,6 +878,9 @@
                 reducePanelMotion.matches || (musicDuration !== null && globalCurrentTime >= totalDuration),
                 isParticlesEnabled
             );
+            const portraitLabelGap = labelBounds.containHorizontally
+                ? CONFIG.LABEL_FONT_SIZE + (CONFIG.SHOW_SCORE_UNDER_NAME ? CONFIG.SCORE_FONT_SIZE : 0)
+                : 0;
             for (const [i, { x: cosine, y: sine }] of axes.entries()) {
                 const highlight = dimHighlightLevels[i];
                 const radius = labelRadius + CONFIG.LABEL_MARGIN + highlight * 20;
@@ -961,7 +890,7 @@
                     axisIndex: i,
                     rankMotion,
                     x: centerX + radius * cosine,
-                    y: centerY + radius * sine,
+                    y: centerY + (radius + portraitLabelGap) * sine,
                     align: Math.abs(cosine) < 0.1 ? "center" : cosine > 0 ? "left" : "right",
                     bounds: labelBounds,
                     pixelScale,
@@ -1025,15 +954,7 @@
 
             // 同一帧的粒子和雷达光晕共用一组频谱读数。
             const sound = music.updateSpectrum(deltaTime);
-            if (particleFadeLevel > 0) {
-                pCtx.clearRect(0, 0, pCanvas.width, pCanvas.height);
-                for (const particle of particles) {
-                    particle.update(sound);
-                    particle.draw(sound);
-                }
-            } else {
-                pCtx.clearRect(0, 0, pCanvas.width, pCanvas.height);
-            }
+            particleField.render(sound, currentThemeColor, particleFadeLevel, deltaTime);
             drawRadar(sound);
             updateTimer();
             requestAnimationFrame(tick);
