@@ -176,6 +176,55 @@ const RockRadar = (() => {
         return { duration, segments };
     }
 
+    function bindPlaybackGestures(scene, togglePlayback) {
+        const controls = "a, button, input, select, textarea, [contenteditable]";
+        let touchStart;
+        let firstTap;
+        let lastTouchEnd = -Infinity;
+
+        scene.addEventListener("dblclick", event => {
+            // 某些触屏浏览器也会为同一次手势生成鼠标双击。
+            if (event.timeStamp - lastTouchEnd < 500 || event.target.closest(controls)) return;
+            event.preventDefault();
+            togglePlayback();
+        });
+
+        scene.addEventListener("touchstart", event => {
+            if (event.touches.length !== 1 || event.target.closest(controls)) {
+                touchStart = undefined;
+                firstTap = undefined;
+                return;
+            }
+            touchStart = { point: event.changedTouches[0], time: event.timeStamp };
+        }, { passive: true });
+
+        scene.addEventListener("touchend", event => {
+            lastTouchEnd = event.timeStamp;
+            const start = touchStart;
+            touchStart = undefined;
+            const point = event.changedTouches[0];
+            if (!start || event.touches.length || point.identifier !== start.point.identifier ||
+                event.timeStamp - start.time > 350 ||
+                Math.hypot(point.clientX - start.point.clientX, point.clientY - start.point.clientY) > 14) {
+                firstTap = undefined;
+                return;
+            }
+
+            if (firstTap && event.timeStamp - firstTap.time <= 450 &&
+                Math.hypot(point.clientX - firstTap.point.clientX, point.clientY - firstTap.point.clientY) <= 32) {
+                firstTap = undefined;
+                togglePlayback();
+            } else {
+                firstTap = { point, time: event.timeStamp };
+            }
+        }, { passive: true });
+
+        scene.addEventListener("touchcancel", () => {
+            touchStart = undefined;
+            firstTap = undefined;
+        }, { passive: true });
+    }
+
     function createAxisRankTransition() {
         let entering = [];
         let exiting = [];
@@ -479,7 +528,7 @@ const RockRadar = (() => {
     }
 
     return {
-        prepare, buildTimeline, createBandPanel, createAxisRankTransition,
+        prepare, buildTimeline, createBandPanel, bindPlaybackGestures, createAxisRankTransition,
         traceRing, drawReferenceOutline, watchRadarCanvas, fitRadarGeometry, drawAxisLabel,
     };
 })();

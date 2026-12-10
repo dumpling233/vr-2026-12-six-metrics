@@ -67,6 +67,11 @@
             padding: 1vh 1vw; 
         }
 
+        .container,
+        .band-info-box {
+            touch-action: manipulation;
+        }
+
         .main-layout {
             display: flex;
             width: 98%;
@@ -187,12 +192,18 @@
         }
 
         #introOverlay::after {
-            content: "按空格开始";
+            content: "按空格或双击画面开始";
             color: rgba(255, 255, 255, 0.4);
             font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
-            font-size: 1.5rem;
-            letter-spacing: 5px;
+            font-size: clamp(1rem, 5vw, 1.5rem);
+            letter-spacing: 0.15em;
             animation: pulse 2s infinite;
+        }
+
+        @media (pointer: coarse) {
+            #introOverlay::after {
+                content: "轻点画面两下开始";
+            }
         }
 
         @keyframes pulse {
@@ -353,7 +364,7 @@
     </div>
 
     <script src="radar-config.js"></script>
-    <script src="radar-options.js"></script>
+    <script src="radar-options.js?v=20261210"></script>
     <script src="radar-audio.js"></script>
     <script>
         const DEFAULT_COLOR_PRESETS = [
@@ -525,7 +536,7 @@
         let isParticlesEnabled = true;
         let particleFadeLevel = 1; // 1 为完全显示，0 为完全消失
         let isPaused = true; 
-        let isStarted = false; // 是否已经按过空格开始
+        let isStarted = false;
         let lastTimestamp = 0;
         const bgMusic = document.getElementById("bgMusic");
         const music = RockRadarAudio.create(CONFIG.AUDIO_REACTIVE_INTENSITY, duration => {
@@ -1112,29 +1123,10 @@
                     document.body.classList.add("particles-disabled");
                 }
             }
-            if (e.key === " ") { // 空格暂停/播放 或 开始准备页
+            if (e.key === " ") {
                 if (e.target instanceof HTMLButtonElement) return;
                 e.preventDefault();
-                if (e.repeat) return;
-                if (!isStarted) {
-                    isStarted = true;
-                    startIntroSystem(); // 开始准备系统
-                    return;
-                }
-                if (globalCurrentTime >= totalDuration) {
-                    if (musicDuration === null) {
-                        music.toggle();
-                        return;
-                    }
-                    seekTimeline(0);
-                }
-                if (isPaused || (musicDuration !== null && bgMusic.paused)) {
-                    isPaused = false;
-                    music.play();
-                } else {
-                    isPaused = true;
-                    music.pause();
-                }
+                if (!e.repeat) togglePlayback();
             } else if (e.key === "ArrowLeft") {
                 const nextIdx = Math.max(0, currentIndex - 1);
                 seekTimeline(timeSegments[nextIdx].start);
@@ -1144,21 +1136,53 @@
             }
         });
 
-        function startIntroSystem() {
-            const overlay = document.getElementById("introOverlay");
-            overlay.classList.add("started");
-            music.cueIntro();
+        RockRadar.bindPlaybackGestures(document.querySelector(".container"), () => togglePlayback(true));
 
-            setTimeout(() => {
-                overlay.style.opacity = "0";
+        function togglePlayback(startInGesture = false) {
+            if (!isStarted) {
+                startIntroSystem(startInGesture);
+                return;
+            }
+            if (globalCurrentTime >= totalDuration) {
+                if (musicDuration === null) {
+                    music.toggle();
+                    return;
+                }
+                seekTimeline(0);
+            }
+            if (isPaused || (musicDuration !== null && bgMusic.paused)) {
                 isPaused = false;
+                music.play();
+            } else {
+                isPaused = true;
+                music.pause();
+            }
+        }
+
+        function startIntroSystem(startInGesture) {
+            const overlay = document.getElementById("introOverlay");
+            if (overlay.classList.contains("started")) return;
+            overlay.classList.add("started");
+
+            function start() {
+                isStarted = true;
+                isPaused = false;
+                overlay.style.opacity = "0";
                 pCanvas.style.zIndex = "0";
                 if (musicDuration !== null) updatePlaybackTime(globalCurrentTime);
                 music.begin(globalCurrentTime / 1000);
                 setTimeout(() => {
                     overlay.style.display = "none";
                 }, 1000);
-            }, CONFIG.INTRO_WAIT_TIME);
+            }
+
+            if (startInGesture) {
+                // 在触屏手势的事件中直接调用音频播放。
+                start();
+            } else {
+                music.cueIntro();
+                setTimeout(start, CONFIG.INTRO_WAIT_TIME);
+            }
         }
 
         if (useMusicTiming) {
