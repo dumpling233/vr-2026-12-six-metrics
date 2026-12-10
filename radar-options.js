@@ -565,13 +565,16 @@ const RockRadar = (() => {
     }
 
     function watchRadarCanvas(canvas, ctx, frame, footer, size, onResize) {
+        const chart = frame.parentElement;
+        const layout = chart.parentElement;
+
         function resize() {
             const canvasRect = canvas.getBoundingClientRect();
+            const chartRect = chart.getBoundingClientRect();
             const frameRect = frame.getBoundingClientRect();
             if (!canvasRect.width || !canvasRect.height || !frameRect.width) return;
 
-            const style = getComputedStyle(canvas);
-            const isStacked = style.position === "absolute";
+            const isStacked = getComputedStyle(layout).flexDirection === "column";
             const scale = frameRect.width / size;
             const { densityX, densityY } = resizeCanvasBuffer(canvas, canvasRect.width, canvasRect.height, 1 / scale);
             const pixelScale = scale * densityX;
@@ -584,42 +587,64 @@ const RockRadar = (() => {
             const centerX = frameRect.left + frameRect.width / 2;
             const centerY = frameRect.top + frameRect.height / 2;
             const footerRect = footer.getBoundingClientRect();
-            const top = Math.max(canvasRect.top, frame.parentElement.getBoundingClientRect().top);
-            const bottom = isStacked || !footerRect.height ? canvasRect.bottom : Math.min(canvasRect.bottom, footerRect.top);
-            const plotPadding = isStacked ? 18 : 16;
-            const stackedLabelSpace = Math.min(canvasRect.height * 0.23, 140 * scale);
-            const stackedRadius = Math.min(canvasRect.width * 0.34, canvasRect.height / 2 - stackedLabelSpace);
+            const chartBounds = {
+                left: isStacked ? chartRect.left : canvasRect.left,
+                right: isStacked ? chartRect.right : canvasRect.right,
+                top: Math.max(canvasRect.top, chartRect.top),
+                bottom: isStacked ? chartRect.bottom : footerRect.height ? footerRect.top : canvasRect.bottom,
+            };
+
+            function roomWithin(rect, padding) {
+                return {
+                    left: Math.max(0, (centerX - rect.left - padding) / scale),
+                    right: Math.max(0, (rect.right - centerX - padding) / scale),
+                    top: Math.max(0, (centerY - rect.top - padding) / scale),
+                    bottom: Math.max(0, (rect.bottom - centerY - padding) / scale),
+                };
+            }
+
+            const stackedLabelSpace = Math.min(chartRect.height * 0.23, 140 * scale);
+            const stackedRadius = Math.min(chartRect.width * 0.34, chartRect.height / 2 - stackedLabelSpace);
             onResize({
                 pixelScale,
                 preferredRadiusLimit: isStacked ? stackedRadius / scale : Infinity,
-                plotRoom: {
-                    left: Math.max(0, (centerX - canvasRect.left - plotPadding) / scale),
-                    right: Math.max(0, (canvasRect.right - centerX - plotPadding) / scale),
-                    top: Math.max(0, (centerY - top - plotPadding) / scale),
-                    bottom: Math.max(0, (bottom - centerY - plotPadding) / scale),
-                },
+                // 网格按雷达区域安放，超出外圈的顶点可以使用整页画布。
+                gridRoom: roomWithin(chartBounds, isStacked ? 18 : 16),
+                plotRoom: roomWithin(canvasRect, 8),
                 labelBounds: {
-                    left: (canvasRect.left + 8 - frameRect.left) / scale,
-                    right: (canvasRect.right - 8 - frameRect.left) / scale,
-                    top: (top + 8 - frameRect.top) / scale,
-                    bottom: (bottom - 8 - frameRect.top) / scale,
+                    left: (chartBounds.left + 8 - frameRect.left) / scale,
+                    right: (chartBounds.right - 8 - frameRect.left) / scale,
+                    top: (chartBounds.top + 8 - frameRect.top) / scale,
+                    bottom: (chartBounds.bottom - 8 - frameRect.top) / scale,
                     containHorizontally: isStacked,
-                    unitColor: style.getPropertyValue("--metric-unit-color").trim(),
+                    unitColor: getComputedStyle(canvas).getPropertyValue("--metric-unit-color").trim(),
                 },
             });
         }
 
         const observer = new ResizeObserver(resize);
         observer.observe(canvas);
+        observer.observe(layout);
+        observer.observe(chart);
+        // 资料出现或内容换行时可能移动雷达中心，图表的宽高有时保持不变。
+        observer.observe(layout.querySelector(".right-panel"));
         observer.observe(frame);
         observer.observe(footer);
         watchCanvasDensity(resize);
         resize();
     }
 
-    function fitRadarGeometry(config, scores, preferredRadius, room) {
-        let radius = preferredRadius;
+    function radiusAlongAxis(room, x, y) {
+        const horizontalRoom = Math.abs(x) > 1e-8
+            ? (x < 0 ? room.left : room.right) / Math.abs(x) : Infinity;
+        const verticalRoom = Math.abs(y) > 1e-8
+            ? (y < 0 ? room.top : room.bottom) / Math.abs(y) : Infinity;
+        return Math.min(horizontalRoom, verticalRoom);
+    }
+
+    function fitRadarGeometry(config, scores, preferredRadius, plotRoom, gridRoom = plotRoom) {
         let gridRadius = preferredRadius;
+        let dataRadius = preferredRadius;
         const step = 2 * Math.PI / config.VERTEX_COUNT;
         const axes = scores.map((score, index) => {
             const angle = -Math.PI / 2 + index * step;
@@ -629,17 +654,12 @@ const RockRadar = (() => {
             const span = config.BASE_MAX_SCORES[index] - min;
             const ratio = Math.min(Number.MAX_VALUE, Math.max(0, (score - min) / span));
 
-            // 按各轴到视口边缘的距离折算外圈上限，网格与数据使用同一个比例。
-            const horizontalRoom = Math.abs(x) > 1e-8
-                ? (x < 0 ? room.left : room.right) / Math.abs(x) : Infinity;
-            const verticalRoom = Math.abs(y) > 1e-8
-                ? (y < 0 ? room.top : room.bottom) / Math.abs(y) : Infinity;
-            const axisRoom = Math.min(horizontalRoom, verticalRoom);
-            gridRadius = Math.min(gridRadius, axisRoom);
-            radius = Math.min(radius, axisRoom / Math.max(1, ratio));
+            gridRadius = Math.min(gridRadius, radiusAlongAxis(gridRoom, x, y));
+            dataRadius = Math.min(dataRadius, radiusAlongAxis(plotRoom, x, y) / Math.max(1, ratio));
             return { x, y, ratio };
         });
-        return { axes, radius, labelRadius: gridRadius };
+        // 数据、网格与参考线仍共用一个半径，保持各轴的原始线性比例。
+        return { axes, radius: Math.min(gridRadius, dataRadius), labelRadius: gridRadius };
     }
 
     function drawRankBadge(ctx, rank, x, y, size, bounds, pixelScale, opacity, scale, burst) {

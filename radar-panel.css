@@ -211,10 +211,6 @@
         max-height: min(100vw, 56dvh);
     }
 
-    #radarCanvas {
-        position: absolute;
-    }
-
     .radar-frame {
         width: clamp(690px, 198%, 1050px);
     }

@@ -84,6 +84,7 @@
             max-width: 1700px;
             height: 100%;
             position: relative;
+            z-index: 1;
         }
 
         .left-panel {
@@ -94,7 +95,7 @@
         }
 
         #radarCanvas {
-            position: fixed;
+            position: absolute;
             inset: 0;
             width: 100%;
             height: 100%;
@@ -307,7 +308,7 @@
             opacity: 0; /* 仅逐渐消失 */
         }
     </style>
-    <link rel="stylesheet" href="radar-panel.css?v=20261210-compact">
+    <link rel="stylesheet" href="radar-panel.css?v=20261210-viewport">
 </head>
 <body>
     <audio id="bgMusic" src="music.mp3" preload="metadata"></audio>
@@ -322,9 +323,9 @@
     <canvas id="particles-canvas"></canvas>
 
     <div class="container">
+        <canvas id="radarCanvas"></canvas>
         <div class="main-layout">
             <div class="left-panel">
-                <canvas id="radarCanvas"></canvas>
                 <div class="radar-frame" aria-hidden="true"></div>
             </div>
             <div class="right-panel">
@@ -360,7 +361,7 @@
     </div>
 
     <script src="radar-config.js"></script>
-    <script src="radar-options.js?v=20261210-compact"></script>
+    <script src="radar-options.js?v=20261210-viewport"></script>
     <script src="radar-audio.js?v=20261210-compact"></script>
     <script>
         const DEFAULT_COLOR_PRESETS = [
@@ -765,11 +766,11 @@
          */
         function drawRadar(sound) {
             if (!radarViewport) return;
-            const { pixelScale, plotRoom, labelBounds, preferredRadiusLimit } = radarViewport;
+            const { pixelScale, plotRoom, gridRoom, labelBounds, preferredRadiusLimit } = radarViewport;
             const centerX = radarSize / 2;
             const centerY = centerX;
             const { axes, radius: maxR, labelRadius } = RockRadar.fitRadarGeometry(
-                CONFIG, currentScores, Math.min(400 * CONFIG.RADAR_SCALE, preferredRadiusLimit), plotRoom
+                CONFIG, currentScores, Math.min(400 * CONFIG.RADAR_SCALE, preferredRadiusLimit), plotRoom, gridRoom
             );
 
             ctx.save();
