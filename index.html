@@ -171,21 +171,6 @@
             box-shadow: 0 0 10px #fff;
         }
 
-        .timeline-tooltip {
-            position: absolute;
-            bottom: 25px;
-            color: #fff;
-            padding: 5px 10px;
-            font-family: "Orbitron", "HarmonyOS Sans SC", sans-serif;
-            font-size: 0.9rem;
-            pointer-events: none;
-            display: none;
-            z-index: 101;
-            text-align: center;
-            text-shadow: 0 0 10px var(--theme-color), 0 0 5px #000;
-            white-space: pre; /* 支持换行显示显示乐队名 */
-        }
-
         /* 准备页面 */
         #introOverlay {
             position: fixed;
@@ -312,7 +297,7 @@
             opacity: 0; /* 仅逐渐消失 */
         }
     </style>
-    <link rel="stylesheet" href="radar-panel.css?v=20261212-playlist">
+    <link rel="stylesheet" href="radar-panel.css?v=20261212-order-preview">
 </head>
 <body>
     <audio id="bgMusic" src="music.mp3" preload="metadata"></audio>
@@ -321,6 +306,18 @@
     </div>
     <input type="file" id="musicFile" accept="audio/*,.mp3,.wav,.m4a,.aac,.ogg,.opus,.flac" multiple hidden>
     <div id="musicStatus" class="music-status" role="status"></div>
+
+    <dialog id="playlistOrder" class="playlist-order" aria-labelledby="playlistTitle">
+        <form method="dialog">
+            <h2 id="playlistTitle">播放顺序</h2>
+            <p>用箭头排序，曲目从上到下播放。</p>
+            <ol></ol>
+            <div class="playlist-actions">
+                <button value="cancel">取消</button>
+                <button value="apply" autofocus>确认顺序</button>
+            </div>
+        </form>
+    </dialog>
 
     <div id="mvpBgContainer" class="mvp-bg-container"></div>
 
@@ -360,13 +357,18 @@
         <div class="session-timer" id="sessionTimer">00:00:00</div>
         <div class="global-timeline-container" id="globalTimeline">
             <div class="global-timeline-bar" id="globalBar"></div>
-            <div class="timeline-tooltip" id="timelineTooltip">00:00</div>
+            <div class="timeline-preview-marker" aria-hidden="true"></div>
+            <div class="timeline-tooltip" aria-hidden="true">
+                <span class="timeline-rank" hidden></span>
+                <span class="timeline-name"></span>
+                <span class="timeline-time"></span>
+            </div>
         </div>
     </div>
 
     <script src="radar-config.js"></script>
-    <script src="radar-options.js?v=20261212-playlist"></script>
-    <script src="radar-audio.js?v=20261212-playlist"></script>
+    <script src="radar-options.js?v=20261212-order-preview"></script>
+    <script src="radar-audio.js?v=20261212-order-preview"></script>
     <script>
         const DEFAULT_COLOR_PRESETS = [
             { color: "#00ffff", bg1: "#001a1a", bg2: "#000d0d" }, // 青色系
@@ -540,7 +542,6 @@
 
         let currentIndex = -1;
         const axisRankTransition = RockRadar.createAxisRankTransition();
-        let isGlobalTimelineDragging = false;
         let globalCurrentTime = 0; // ms
         let isParticlesEnabled = true;
         let particleFadeLevel = 1; // 1 为完全显示，0 为完全消失
@@ -583,7 +584,6 @@
         const progressBar = document.getElementById("progressBar");
         const globalBar = document.getElementById("globalBar");
         const globalTimeline = document.getElementById("globalTimeline");
-        const timelineTooltip = document.getElementById("timelineTooltip");
         let radarViewport;
         const playbackFooter = document.querySelector(".playback-footer");
         RockRadar.watchRadarCanvas(radarCanvas, ctx, radarFrame, playbackFooter, radarSize, viewport => {
@@ -960,61 +960,15 @@
             requestAnimationFrame(tick);
         }
 
-        // 全局进度条拖动逻辑
-        globalTimeline.addEventListener('mouseenter', () => {
-             timelineTooltip.style.display = 'block';
-        });
-
-        globalTimeline.addEventListener('mousedown', (e) => {
-            isGlobalTimelineDragging = true;
-            timelineTooltip.style.display = 'block';
-            updateGlobalTimeFromClick(e);
-        });
-
-        window.addEventListener('mousemove', (e) => {
-            // 获取相对于 timeline 的坐标
-            const rect = globalTimeline.getBoundingClientRect();
-            const isInTimeline = (e.clientY >= rect.top && e.clientY <= rect.bottom);
-            
-            if (isInTimeline || isGlobalTimelineDragging) {
-                const x = Math.max(0, Math.min(e.clientX - rect.left, rect.width));
-                const per = x / rect.width;
-                const previewTime = per * totalDuration;
-                
-                // 找到预览时间对应的乐队
-                const previewSegment = segmentAt(previewTime);
-                const previewBandName = previewSegment ? bands[previewSegment.bandIndex].name : "";
-
-                const diff = Math.floor(previewTime / 1000);
-                const m = Math.floor(diff / 60).toString().padStart(2, '0');
-                const s = (diff % 60).toString().padStart(2, '0');
-                
-                timelineTooltip.style.left = `${e.clientX - 25}px`;
-                timelineTooltip.innerHTML = `<div style="font-size:0.7rem; opacity:0.8; font-family:'HarmonyOS Sans SC'">${previewBandName}</div>${m}:${s}`;
-                timelineTooltip.style.display = 'block';
-            } else if (!isGlobalTimelineDragging) {
-                timelineTooltip.style.display = 'none';
-            }
-
-            if (isGlobalTimelineDragging) updateGlobalTimeFromClick(e);
-        });
-
-        globalTimeline.addEventListener('mouseleave', () => {
-            if (!isGlobalTimelineDragging) timelineTooltip.style.display = 'none';
-        });
-
-        window.addEventListener('mouseup', () => {
-            isGlobalTimelineDragging = false;
-            timelineTooltip.style.display = 'none';
-        });
-
-        function updateGlobalTimeFromClick(e) {
-            const rect = globalTimeline.getBoundingClientRect();
-            const x = Math.max(0, Math.min(e.clientX - rect.left, rect.width));
-            seekTimeline(x / rect.width * totalDuration, true);
-        }
+        const swipeTimeline = RockRadar.bindTimeline(globalTimeline, () => ({
+            duration: totalDuration,
+            currentTime: globalCurrentTime,
+            started: isStarted,
+            bandAt: time => bands[segmentAt(time).bandIndex],
+        }), seekTimeline);
 
         window.addEventListener("keydown", (e) => {
+            if (document.getElementById("playlistOrder").open) return;
             // 数字键强调效果 (1-8 键，0 键取消)
             if (e.key >= '1' && e.key <= '8') {
                 const dimIndex = parseInt(e.key) - 1;
@@ -1064,7 +1018,7 @@
             document.querySelector(".container"),
             () => togglePlayback(true),
             music.pickTrack,
-            fraction => seekTimeline(globalCurrentTime + fraction * totalDuration, false, true)
+            swipeTimeline
         );
 
         function togglePlayback(startInGesture = false) {

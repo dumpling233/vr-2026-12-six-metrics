@@ -33,6 +33,43 @@ const RockRadarAudio = (() => {
         const audio = document.getElementById("bgMusic");
         const input = document.getElementById("musicFile");
         const status = document.getElementById("musicStatus");
+        const orderDialog = document.getElementById("playlistOrder");
+        const orderList = orderDialog.querySelector("ol");
+        let chosenFiles = [];
+
+        function showPlaylistOrder() {
+            orderList.replaceChildren();
+            chosenFiles.forEach((file, index) => {
+                const row = document.createElement("li");
+                const name = document.createElement("span");
+                name.textContent = file.name;
+                row.append(name);
+                for (const direction of [-1, 1]) {
+                    const button = document.createElement("button");
+                    const target = index + direction;
+                    button.type = "button";
+                    button.textContent = direction < 0 ? "↑" : "↓";
+                    button.setAttribute("aria-label", (direction < 0 ? "上移 " : "下移 ") + file.name);
+                    button.disabled = target < 0 || target >= chosenFiles.length;
+                    button.addEventListener("click", () => {
+                        [chosenFiles[index], chosenFiles[target]] = [chosenFiles[target], chosenFiles[index]];
+                        showPlaylistOrder();
+                        const controls = orderList.children[target].querySelectorAll("button");
+                        const preferred = controls[direction < 0 ? 0 : 1];
+                        (preferred.disabled ? controls[direction < 0 ? 1 : 0] : preferred).focus();
+                    });
+                    row.append(button);
+                }
+                orderList.append(row);
+            });
+        }
+
+        orderDialog.addEventListener("close", () => {
+            const files = chosenFiles;
+            chosenFiles = [];
+            orderList.replaceChildren();
+            if (orderDialog.returnValue === "apply") importPlaylist(files);
+        });
         const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
         const initialSource = new URL(audio.src, window.location.href);
         const sameOriginSource = /^https?:$/.test(initialSource.protocol) && initialSource.origin === window.location.origin;
@@ -300,7 +337,15 @@ const RockRadarAudio = (() => {
         input.addEventListener("change", () => {
             const files = Array.from(input.files);
             input.value = "";
-            if (files.length) importPlaylist(files);
+            if (files.length === 1) {
+                importPlaylist(files);
+            } else if (files.length > 1) {
+                importController?.abort();
+                chosenFiles = files;
+                showPlaylistOrder();
+                orderDialog.returnValue = "";
+                orderDialog.showModal();
+            }
         });
         audio.addEventListener("ended", () => {
             if (!audio.ended) return;

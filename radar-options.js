@@ -222,7 +222,7 @@ const RockRadar = (() => {
         return { duration, segments };
     }
 
-    function bindPlaybackGestures(scene, togglePlayback, pickTrack, seekByFraction) {
+    function bindPlaybackGestures(scene, togglePlayback, pickTrack, swipe) {
         const controls = "a, button, input, select, textarea, [contenteditable]";
         const longPressDuration = 500;
         let mouseStart;
@@ -275,6 +275,7 @@ const RockRadar = (() => {
 
         scene.addEventListener("touchstart", event => {
             if (event.touches.length !== 1 || event.target.closest(controls)) {
+                if (touchStart?.scrubbing) swipe.cancel();
                 touchStart = undefined;
                 firstTap = undefined;
                 return;
@@ -282,10 +283,28 @@ const RockRadar = (() => {
             touchStart = { point: event.changedTouches[0], time: event.timeStamp };
         }, { passive: true });
 
+        function swipeFraction(start, point) {
+            const width = scene.getBoundingClientRect().width;
+            return width > 0 ? (point.clientX - start.point.clientX) / width : 0;
+        }
+
+        function isHorizontal(start, point) {
+            const x = Math.abs(point.clientX - start.point.clientX);
+            const y = Math.abs(point.clientY - start.point.clientY);
+            return x >= 24 && x > y * 1.5;
+        }
+
         scene.addEventListener("touchmove", event => {
-            if (touchStart && distance(touchStart.point, event.changedTouches[0]) > 14) {
-                touchStart.moved = true;
+            const start = touchStart;
+            const point = event.changedTouches[0];
+            if (!start || event.touches.length !== 1 || point.identifier !== start.point.identifier) return;
+            if (distance(start.point, point) > 14) {
+                start.moved = true;
                 firstTap = undefined;
+            }
+            if (swipe && (start.scrubbing || isHorizontal(start, point))) {
+                start.scrubbing = true;
+                swipe.preview(swipeFraction(start, point));
             }
         }, { passive: true });
 
@@ -295,21 +314,20 @@ const RockRadar = (() => {
             touchStart = undefined;
             const point = event.changedTouches[0];
             if (!start || event.touches.length || point.identifier !== start.point.identifier) {
+                if (start?.scrubbing) swipe.cancel();
                 firstTap = undefined;
                 return;
             }
 
-            const deltaX = point.clientX - start.point.clientX;
-            const deltaY = point.clientY - start.point.clientY;
+            if (swipe && (start.scrubbing || isHorizontal(start, point))) {
+                firstTap = undefined;
+                event.preventDefault();
+                swipe.commit(swipeFraction(start, point));
+                return;
+            }
+
             if (start.moved || distance(start.point, point) > 14) {
                 firstTap = undefined;
-                if (seekByFraction && Math.abs(deltaX) >= 24 && Math.abs(deltaX) > Math.abs(deltaY) * 1.5) {
-                    const width = scene.getBoundingClientRect().width;
-                    if (width > 0) {
-                        event.preventDefault();
-                        seekByFraction(deltaX / width);
-                    }
-                }
                 return;
             }
 
@@ -332,9 +350,90 @@ const RockRadar = (() => {
         }, { passive: false });
 
         scene.addEventListener("touchcancel", () => {
+            if (touchStart?.scrubbing) swipe.cancel();
             touchStart = undefined;
             firstTap = undefined;
         }, { passive: true });
+    }
+
+    function bindTimeline(timeline, getState, seek) {
+        const tooltip = timeline.querySelector(".timeline-tooltip");
+        const rank = tooltip.querySelector(".timeline-rank");
+        const name = tooltip.querySelector(".timeline-name");
+        const clock = tooltip.querySelector(".timeline-time");
+        let drag = false;
+        let swipeStart;
+
+        function render(fraction, band, time) {
+            const elapsed = Math.floor(time / 1000);
+            const minutes = String(Math.floor(elapsed / 60)).padStart(2, "0");
+            const seconds = String(elapsed % 60).padStart(2, "0");
+            timeline.style.setProperty("--preview-position", fraction * 100 + "%");
+            timeline.style.setProperty("--preview-color", band.color);
+            updateRevenueRank(rank, band.revenueRank);
+            name.textContent = band.name;
+            clock.textContent = minutes + ":" + seconds;
+            timeline.classList.add("is-previewing");
+        }
+
+        function preview(time, state) {
+            const target = Math.min(state.duration, Math.max(0, time));
+            render(target / state.duration, state.bandAt(target), target);
+            return target;
+        }
+
+        function previewPointer(event) {
+            const rect = timeline.getBoundingClientRect();
+            const state = getState();
+            return preview((event.clientX - rect.left) / rect.width * state.duration, state);
+        }
+
+        function hide() {
+            timeline.classList.remove("is-previewing");
+        }
+
+        timeline.addEventListener("mousedown", event => {
+            if (event.button !== 0) return;
+            drag = true;
+            seek(previewPointer(event), true);
+        });
+        timeline.addEventListener("mousemove", event => {
+            if (!drag && swipeStart === undefined) previewPointer(event);
+        });
+        window.addEventListener("mousemove", event => {
+            if (drag) seek(previewPointer(event), true);
+        });
+        timeline.addEventListener("mouseleave", () => {
+            if (!drag && swipeStart === undefined) hide();
+        });
+        window.addEventListener("mouseup", () => {
+            if (!drag) return;
+            drag = false;
+            hide();
+        });
+
+        function previewSwipe(fraction) {
+            const state = getState();
+            if (!state.started) return;
+            swipeStart ??= state.currentTime;
+            const target = swipeStart + fraction * state.duration;
+            return timeline.clientWidth ? preview(target, state) : Math.min(state.duration, Math.max(0, target));
+        }
+
+        function cancelSwipe() {
+            swipeStart = undefined;
+            hide();
+        }
+
+        return {
+            preview: previewSwipe,
+            commit(fraction) {
+                const target = previewSwipe(fraction);
+                cancelSwipe();
+                if (target !== undefined) seek(target, false, true);
+            },
+            cancel: cancelSwipe,
+        };
     }
 
     function createAxisRankTransition() {
@@ -838,7 +937,7 @@ const RockRadar = (() => {
     }
 
     return {
-        prepare, buildTimeline, preloadVisualAssets, createBandPanel, bindPlaybackGestures, createAxisRankTransition,
+        prepare, buildTimeline, preloadVisualAssets, createBandPanel, bindPlaybackGestures, bindTimeline, createAxisRankTransition,
         traceRing, drawReferenceOutline, watchRadarCanvas, fitRadarGeometry, drawAxisLabel, createParticleField,
     };
 })();
