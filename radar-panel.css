@@ -92,6 +92,10 @@
         transform calc(1.5s * var(--band-motion-scale, 1)) cubic-bezier(0.16, 1, 0.3, 1);
 }
 
+.band-photo:not(.is-visible) {
+    transition-duration: calc(0.5s * var(--band-motion-scale, 1));
+}
+
 .band-photo.is-visible {
     opacity: 1;
     transform: rotateY(0) translateZ(0);

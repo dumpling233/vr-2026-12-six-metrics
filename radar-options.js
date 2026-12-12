@@ -45,17 +45,74 @@ const RockRadar = (() => {
         element.style.setProperty("--rank-color", rankStyles[rank - 1]?.color ?? "");
     }
 
-    function createBandPanel(config) {
+    function preloadVisualAssets(bands, mvpNames) {
+        const avatars = new Map();
+        const backgrounds = new Map();
+        const extensions = ["webp", "jpg", "png", "jpeg"];
+        const names = [...new Set(bands.map(band => band.name))];
+        const requests = names.map(name => ({ name, file: name, images: avatars }));
+        for (const name of new Set(mvpNames)) {
+            requests.push({ name, file: name + "1", images: backgrounds });
+        }
+
+        function loadImage(url) {
+            return new Promise(resolve => {
+                const image = new Image();
+                const timeout = setTimeout(() => {
+                    finish(null);
+                    image.removeAttribute("src");
+                }, 8000);
+
+                function finish(loaded) {
+                    clearTimeout(timeout);
+                    image.onload = null;
+                    image.onerror = null;
+                    resolve(loaded);
+                }
+
+                image.onload = async () => {
+                    // 已经加载的图片在解码失败时仍可由浏览器按常规方式显示。
+                    try {
+                        await image.decode();
+                    } catch {}
+                    finish(image);
+                };
+                image.onerror = () => finish(null);
+                image.src = url;
+            });
+        }
+
+        async function preloadWorker() {
+            for (let request = requests.shift(); request; request = requests.shift()) {
+                const path = "./pic/" + encodeURIComponent(request.file);
+                for (const extension of extensions) {
+                    const image = await loadImage(path + "." + extension);
+                    if (!image) continue;
+                    request.images.set(request.name, image);
+                    break;
+                }
+            }
+        }
+
+        const ready = Promise.all(Array.from({ length: Math.min(8, requests.length) }, preloadWorker));
+        return {
+            ready,
+            getAvatar: name => avatars.get(name),
+            getMvp: name => backgrounds.get(name),
+        };
+    }
+
+    function createBandPanel(config, visualAssets) {
         const panel = document.getElementById("bandInfo");
         const name = document.getElementById("bandName");
         const rankBlock = document.getElementById("bandRankBlock");
         const rank = document.getElementById("bandRank");
-        const photo = document.getElementById("bandPhoto");
+        const photoPlaceholder = document.getElementById("bandPhoto");
+        let photo = photoPlaceholder;
         const details = document.getElementById("bandDetails");
         const desc = document.getElementById("bandDesc");
         const descContainer = document.getElementById("bandDescContainer");
         const animated = [name, rankBlock, descContainer];
-        const extensions = ["webp", "jpg", "png", "jpeg"];
 
         document.documentElement.style.setProperty("--band-photo-size", config.IMAGE_MAX_SIZE + "px");
 
@@ -84,10 +141,7 @@ const RockRadar = (() => {
         });
         details.hidden = rows.length === 0;
 
-        let photoRequest = 0;
-
         function fadeOut() {
-            ++photoRequest;
             for (const element of animated) {
                 element.style.animation = "none";
                 element.classList.add("fade-out");
@@ -134,27 +188,18 @@ const RockRadar = (() => {
                 element.style.animation = "";
             }
 
-            photo.classList.remove("is-visible");
-            const request = ++photoRequest;
-            const base = "./pic/" + encodeURIComponent(band.name);
-            function tryPhoto(index) {
-                if (request !== photoRequest) return;
-                if (index === extensions.length) {
-                    photo.removeAttribute("src");
-                    return;
-                }
+            const nextPhoto = visualAssets.getAvatar(band.name) ?? photoPlaceholder;
+            nextPhoto.id = "bandPhoto";
+            nextPhoto.className = "band-photo";
+            nextPhoto.alt = "";
+            if (photo !== nextPhoto) photo.replaceWith(nextPhoto);
+            photo = nextPhoto;
 
-                const url = base + "." + extensions[index];
-                const image = new Image();
-                image.onload = () => {
-                    if (request !== photoRequest) return;
-                    photo.src = url;
-                    photo.classList.add("is-visible");
-                };
-                image.onerror = () => tryPhoto(index + 1);
-                image.src = url;
+            if (photo !== photoPlaceholder) {
+                // 先应用入场初始状态，再与名字一起开始动画。
+                void photo.offsetWidth;
+                photo.classList.add("is-visible");
             }
-            tryPhoto(0);
         }
 
         return { fadeOut, show, renderDetails };
@@ -177,7 +222,7 @@ const RockRadar = (() => {
         return { duration, segments };
     }
 
-    function bindPlaybackGestures(scene, togglePlayback, pickTrack) {
+    function bindPlaybackGestures(scene, togglePlayback, pickTrack, seekByFraction) {
         const controls = "a, button, input, select, textarea, [contenteditable]";
         const longPressDuration = 500;
         let mouseStart;
@@ -239,7 +284,7 @@ const RockRadar = (() => {
 
         scene.addEventListener("touchmove", event => {
             if (touchStart && distance(touchStart.point, event.changedTouches[0]) > 14) {
-                touchStart = undefined;
+                touchStart.moved = true;
                 firstTap = undefined;
             }
         }, { passive: true });
@@ -249,9 +294,22 @@ const RockRadar = (() => {
             const start = touchStart;
             touchStart = undefined;
             const point = event.changedTouches[0];
-            if (!start || event.touches.length || point.identifier !== start.point.identifier ||
-                distance(start.point, point) > 14) {
+            if (!start || event.touches.length || point.identifier !== start.point.identifier) {
                 firstTap = undefined;
+                return;
+            }
+
+            const deltaX = point.clientX - start.point.clientX;
+            const deltaY = point.clientY - start.point.clientY;
+            if (start.moved || distance(start.point, point) > 14) {
+                firstTap = undefined;
+                if (seekByFraction && Math.abs(deltaX) >= 24 && Math.abs(deltaX) > Math.abs(deltaY) * 1.5) {
+                    const width = scene.getBoundingClientRect().width;
+                    if (width > 0) {
+                        event.preventDefault();
+                        seekByFraction(deltaX / width);
+                    }
+                }
                 return;
             }
 
@@ -780,7 +838,7 @@ const RockRadar = (() => {
     }
 
     return {
-        prepare, buildTimeline, createBandPanel, bindPlaybackGestures, createAxisRankTransition,
+        prepare, buildTimeline, preloadVisualAssets, createBandPanel, bindPlaybackGestures, createAxisRankTransition,
         traceRing, drawReferenceOutline, watchRadarCanvas, fitRadarGeometry, drawAxisLabel, createParticleField,
     };
 })();

@@ -73,7 +73,7 @@
         }
 
         .container {
-            touch-action: manipulation;
+            touch-action: pan-y pinch-zoom;
             user-select: none;
             -webkit-touch-callout: none;
         }
@@ -224,6 +224,10 @@
             100% { opacity: 0.2; }
         }
 
+        #introOverlay.loading-assets::after {
+            content: "正在准备图片…";
+        }
+
         .intro-music-hint {
             order: 1;
             color: var(--metric-unit-color);
@@ -308,14 +312,14 @@
             opacity: 0; /* 仅逐渐消失 */
         }
     </style>
-    <link rel="stylesheet" href="radar-panel.css?v=20261210-viewport">
+    <link rel="stylesheet" href="radar-panel.css?v=20261212-playlist">
 </head>
 <body>
     <audio id="bgMusic" src="music.mp3" preload="metadata"></audio>
-    <div id="introOverlay">
-        <span class="intro-music-hint">长按画面，松开后选择音乐</span>
+    <div id="introOverlay" class="loading-assets" aria-busy="true">
+        <span class="intro-music-hint">长按画面，松开后选择音乐，可多选</span>
     </div>
-    <input type="file" id="musicFile" accept="audio/*,.mp3,.wav,.m4a,.aac,.ogg,.opus,.flac" hidden>
+    <input type="file" id="musicFile" accept="audio/*,.mp3,.wav,.m4a,.aac,.ogg,.opus,.flac" multiple hidden>
     <div id="musicStatus" class="music-status" role="status"></div>
 
     <div id="mvpBgContainer" class="mvp-bg-container"></div>
@@ -361,8 +365,8 @@
     </div>
 
     <script src="radar-config.js"></script>
-    <script src="radar-options.js?v=20261210-viewport"></script>
-    <script src="radar-audio.js?v=20261210-compact"></script>
+    <script src="radar-options.js?v=20261212-playlist"></script>
+    <script src="radar-audio.js?v=20261212-playlist"></script>
     <script>
         const DEFAULT_COLOR_PRESETS = [
             { color: "#00ffff", bg1: "#001a1a", bg2: "#000d0d" }, // 青色系
@@ -453,7 +457,15 @@
         }
         const { config: CONFIG, entries: namelist, mvp: mvplist } = preset;
         const showReferenceOutline = CONFIG.SHOW_REFERENCE_OUTLINE && CONFIG.REFERENCE_VALUES != null;
-        const bandPanel = RockRadar.createBandPanel(CONFIG);
+        const visualAssets = RockRadar.preloadVisualAssets(namelist, mvplist);
+        const bandPanel = RockRadar.createBandPanel(CONFIG, visualAssets);
+        const introOverlay = document.getElementById("introOverlay");
+        let visualsReady = false;
+        visualAssets.ready.then(() => {
+            visualsReady = true;
+            introOverlay.classList.remove("loading-assets");
+            introOverlay.removeAttribute("aria-busy");
+        });
         const reducePanelMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 
         function getNextColor() {
@@ -535,14 +547,18 @@
         let isPaused = true; 
         let isStarted = false;
         let lastTimestamp = 0;
-        const bgMusic = document.getElementById("bgMusic");
-        const music = RockRadarAudio.create(CONFIG.AUDIO_REACTIVE_INTENSITY, duration => {
-            if (useMusicTiming) setMusicDuration(duration);
+        const music = RockRadarAudio.create(CONFIG.AUDIO_REACTIVE_INTENSITY, (duration, trackCount) => {
+            const followsMusic = useMusicTiming || trackCount > 1;
+            setMusicDuration(followsMusic ? duration : null);
             return {
                 seconds: globalCurrentTime / 1000,
                 playing: !isPaused,
                 wrap: musicDuration === null,
             };
+        }, duration => {
+            if ((useMusicTiming || musicDuration !== null) && setMusicDuration(duration) && duration) {
+                music.seek(globalCurrentTime / 1000);
+            }
         });
 
         let currentThemeColor = "#00ffff";
@@ -656,7 +672,7 @@
             }
         }
 
-        function seekTimeline(time, wrapFixed = false) {
+        function seekTimeline(time, wrapFixed = false, preservePause = false) {
             if (!isStarted) return;
             const wasPlaying = !isPaused;
             updatePlaybackTime(time);
@@ -665,7 +681,7 @@
                 if (musicDuration !== null) music.pause();
                 return;
             }
-            if (wasPlaying || musicDuration === null) {
+            if (wasPlaying || (!preservePause && musicDuration === null)) {
                 isPaused = false;
                 music.play();
             }
@@ -718,27 +734,13 @@
                 setTimeout(() => oldMvpImg.remove(), 2000);
             }
 
-            if (isMvp) {
-                const img = document.createElement("img");
+            const background = isMvp ? visualAssets.getMvp(band.name) : undefined;
+            if (background) {
+                const img = background.cloneNode();
                 img.className = "mvp-bg-image";
-                img.src = ""; 
-                // 优先加载 webp 格式
-                const extensions = ['webp', 'jpg', 'png', 'jpeg'];
-                const tryLoadMvp = (idx) => {
-                    if (idx >= extensions.length) return;
-                    const testImg = new Image();
-                    testImg.onload = () => {
-                        img.src = testImg.src;
-                        // 略微延迟以确保 DOM 渲染后触发 CSS 动画
-                        requestAnimationFrame(() => {
-                            img.classList.add("active");
-                        });
-                    };
-                    testImg.onerror = () => tryLoadMvp(idx + 1);
-                    testImg.src = `./pic/${band.name}1.${extensions[idx]}`;
-                };
-                tryLoadMvp(0);
                 mvpContainer.appendChild(img);
+                void img.offsetWidth;
+                img.classList.add("active");
             }
 
             // 特殊动画逻辑：如果该乐队在 mvplist 中，数值动画从 0 开始缓慢放大
@@ -913,8 +915,8 @@
             if (!isPaused) {
                 if (musicDuration === null) {
                     updatePlaybackTime(globalCurrentTime + deltaTime);
-                } else if (bgMusic.readyState >= 1 && !bgMusic.seeking) {
-                    updatePlaybackTime(bgMusic.ended ? totalDuration : bgMusic.currentTime * 1000);
+                } else if (music.ready) {
+                    updatePlaybackTime(music.ended ? totalDuration : music.currentTime * 1000);
                 }
             }
 
@@ -1058,7 +1060,12 @@
             }
         });
 
-        RockRadar.bindPlaybackGestures(document.querySelector(".container"), () => togglePlayback(true), music.pickTrack);
+        RockRadar.bindPlaybackGestures(
+            document.querySelector(".container"),
+            () => togglePlayback(true),
+            music.pickTrack,
+            fraction => seekTimeline(globalCurrentTime + fraction * totalDuration, false, true)
+        );
 
         function togglePlayback(startInGesture = false) {
             if (!isStarted) {
@@ -1072,7 +1079,7 @@
                 }
                 seekTimeline(0);
             }
-            if (isPaused || (musicDuration !== null && bgMusic.paused)) {
+            if (isPaused || (musicDuration !== null && music.paused)) {
                 isPaused = false;
                 music.play();
             } else {
@@ -1082,8 +1089,8 @@
         }
 
         function startIntroSystem(startInGesture) {
-            const overlay = document.getElementById("introOverlay");
-            if (overlay.classList.contains("started")) return;
+            const overlay = introOverlay;
+            if (!visualsReady || overlay.classList.contains("started")) return;
             overlay.classList.add("started");
 
             function start() {
@@ -1105,22 +1112,6 @@
                 music.cueIntro();
                 setTimeout(start, CONFIG.INTRO_WAIT_TIME);
             }
-        }
-
-        if (useMusicTiming) {
-            function readTrackDuration() {
-                if (bgMusic.readyState >= 1 && setMusicDuration(bgMusic.duration)) {
-                    music.seek(globalCurrentTime / 1000);
-                }
-            }
-
-            bgMusic.addEventListener("durationchange", readTrackDuration);
-            bgMusic.addEventListener("loadedmetadata", readTrackDuration);
-            bgMusic.addEventListener("error", () => setMusicDuration(null));
-            bgMusic.addEventListener("ended", () => {
-                if (musicDuration !== null) updatePlaybackTime(totalDuration);
-            });
-            readTrackDuration();
         }
 
         window.onload = function() {

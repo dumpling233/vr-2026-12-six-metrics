@@ -29,7 +29,7 @@ const RockRadarAudio = (() => {
         return target + (current - target) * Math.exp(-elapsed / duration);
     }
 
-    function create(intensity, getPlayback) {
+    function create(intensity, getPlayback, onDefaultDuration = () => {}) {
         const audio = document.getElementById("bgMusic");
         const input = document.getElementById("musicFile");
         const status = document.getElementById("musicStatus");
@@ -42,15 +42,21 @@ const RockRadarAudio = (() => {
         let graph;
         let canAnalyse = Boolean(AudioContext && strength);
         let drumFloor;
-        let importedUrl = "";
-        let cancelImport;
+        let tracks = [];
+        let trackIndex = 0;
+        let playlistDuration = 0;
+        let importController;
+        let wantsPlayback = false;
+        let playbackRequest = 0;
+        let playlistEnded = false;
+        let pendingTime = null;
         let preparingIntro = false;
         let currentTrackName = "";
         let statusTimer;
 
         function prepareAnalysis() {
             // file:// 媒体资源可能被 Web Audio 静音。用户选取的 Blob 和同源 HTTP 音频可分析。
-            if (!canAnalyse || (!importedUrl && !sameOriginSource)) return;
+            if (!canAnalyse || (!tracks.length && !sameOriginSource)) return;
             if (!graph) {
                 let context;
                 try {
@@ -78,29 +84,68 @@ const RockRadarAudio = (() => {
         }
 
         function play() {
+            if (playlistEnded) seek(0);
             if (audio.error) return Promise.resolve(false);
+            const request = ++playbackRequest;
+            wantsPlayback = true;
             prepareAnalysis();
-            return audio.play().then(() => true, () => false);
+            return audio.play().then(() => true, () => {
+                if (request === playbackRequest) wantsPlayback = false;
+                return false;
+            });
         }
 
         function pause() {
+            ++playbackRequest;
+            wantsPlayback = false;
             audio.pause();
         }
 
         function toggle() {
-            if (audio.paused) play();
-            else pause();
+            if (wantsPlayback) pause();
+            else play();
+        }
+
+        function switchTrack(index, time) {
+            const track = tracks[index];
+            trackIndex = index;
+            drumFloor = undefined;
+            pendingTime = track.start + time;
+            if (audio.src !== track.url) {
+                ++playbackRequest;
+                audio.src = track.url;
+                setTrackName(track.name);
+            }
+            audio.currentTime = time;
         }
 
         function seek(seconds, wrap = false) {
-            if (audio.error) return;
+            if (!Number.isFinite(seconds) || seconds < 0) return;
             drumFloor = undefined;
-            const duration = audio.duration;
-            if (wrap && Number.isFinite(duration) && duration > 0) {
-                audio.currentTime = seconds % duration;
+            if (!tracks.length) {
+                if (audio.error) return;
+                const duration = audio.duration;
+                audio.currentTime = wrap && Number.isFinite(duration) && duration > 0 ? seconds % duration : seconds;
                 return;
             }
-            audio.currentTime = seconds;
+
+            const position = wrap ? seconds % playlistDuration : Math.min(seconds, playlistDuration);
+            playlistEnded = position === playlistDuration;
+            const match = tracks.findIndex(track => position < track.end);
+            const index = match < 0 ? tracks.length - 1 : match;
+            const resume = wantsPlayback && !playlistEnded && index !== trackIndex;
+            switchTrack(index, position - tracks[index].start);
+            if (playlistEnded) pause();
+            else if (resume) play();
+        }
+
+        function readClock() {
+            if (!tracks.length) return audio.currentTime;
+            if (playlistEnded) return playlistDuration;
+            const track = tracks[trackIndex];
+            if (pendingTime !== null && (audio.readyState < 1 || audio.seeking)) return pendingTime;
+            pendingTime = null;
+            return track.start + Math.min(audio.currentTime, track.end - track.start);
         }
 
         function cueIntro() {
@@ -169,69 +214,123 @@ const RockRadarAudio = (() => {
             }, 3000);
         }
 
-        function showDefaultTrack() {
-            if (!importedUrl && audio.readyState >= 1) {
-                setTrackName(initialSource.pathname.split("/").pop());
-            }
+        function readDefaultDuration() {
+            if (tracks.length) return;
+            const duration = audio.readyState >= 1 && Number.isFinite(audio.duration) && audio.duration > 0
+                ? audio.duration : null;
+            if (duration) setTrackName(initialSource.pathname.split("/").pop());
+            onDefaultDuration(duration);
         }
 
         function pickTrack() {
             if (!document.fullscreenElement) input.click();
         }
 
-        audio.addEventListener("loadedmetadata", showDefaultTrack);
-        showDefaultTrack();
-        input.addEventListener("change", () => {
-            const file = input.files[0];
-            input.value = "";
-            if (!file) return;
-            cancelImport?.();
+        function probeDuration(url, signal) {
+            return new Promise((resolve, reject) => {
+                const probe = document.createElement("audio");
+                function settle(duration, failure) {
+                    signal.removeEventListener("abort", abort);
+                    probe.oncanplay = null;
+                    probe.onerror = null;
+                    probe.removeAttribute("src");
+                    probe.load();
+                    if (failure) reject(failure);
+                    else resolve(duration);
+                }
+                function abort() {
+                    settle(null, signal.reason);
+                }
 
-            // 先确认新文件可播放，避免选择失败时中断正在播放的音乐。
-            const url = URL.createObjectURL(file);
-            const probe = document.createElement("audio");
+                if (signal.aborted) {
+                    abort();
+                    return;
+                }
+
+                signal.addEventListener("abort", abort, { once: true });
+                probe.oncanplay = () => {
+                    if (Number.isFinite(probe.duration) && probe.duration > 0) settle(probe.duration);
+                    else settle(null, new Error("Invalid audio duration."));
+                };
+                probe.onerror = () => settle(null, new Error("Unsupported audio."));
+                probe.preload = "auto";
+                probe.src = url;
+            });
+        }
+
+        async function importPlaylist(files) {
+            importController?.abort();
             const controller = new AbortController();
-            const listeners = { once: true, signal: controller.signal };
-            function releaseProbe() {
-                controller.abort();
-                probe.removeAttribute("src");
-                probe.load();
-                cancelImport = undefined;
-            }
-            cancelImport = () => {
-                releaseProbe();
-                URL.revokeObjectURL(url);
-            };
+            importController = controller;
+            const candidates = [];
+            let duration = 0;
+            try {
+                for (const file of files) {
+                    const url = URL.createObjectURL(file);
+                    const track = { url, name: file.name, start: duration };
+                    candidates.push(track);
+                    duration += await probeDuration(url, controller.signal);
+                    if (controller.signal.aborted) return;
+                    track.end = duration;
+                }
 
-            probe.addEventListener("canplay", () => {
-                const duration = probe.duration;
-                releaseProbe();
-                const previous = importedUrl;
-                const { seconds, playing, wrap = true } = getPlayback(duration);
-                const continuePlaying = playing || (wrap && !audio.paused && !audio.ended);
-                importedUrl = url;
-                audio.src = url;
-                if (previous) URL.revokeObjectURL(previous);
-                const position = wrap && Number.isFinite(duration) && duration > 0 ? seconds % duration : seconds;
-                seek(position);
-                setTrackName(file.name);
-                if (continuePlaying && !preparingIntro) play();
-            }, listeners);
-            probe.addEventListener("error", () => {
-                cancelImport();
-                showImportError();
-            }, listeners);
-            probe.preload = "auto";
-            probe.src = url;
+                const { seconds, playing, wrap = true } = getPlayback(duration, files.length);
+                const continuePlaying = playing || (wrap && wantsPlayback && !playlistEnded && !audio.ended);
+                const previous = tracks;
+                pause();
+                tracks = candidates;
+                playlistDuration = duration;
+                seek(seconds, wrap);
+                for (const track of previous) URL.revokeObjectURL(track.url);
+                if (continuePlaying && !preparingIntro && !playlistEnded) play();
+            } catch {
+                if (!controller.signal.aborted) showImportError();
+            } finally {
+                if (tracks !== candidates) {
+                    for (const track of candidates) URL.revokeObjectURL(track.url);
+                }
+                if (importController === controller) importController = undefined;
+            }
+        }
+
+        audio.addEventListener("loadedmetadata", readDefaultDuration);
+        audio.addEventListener("durationchange", readDefaultDuration);
+        // create() returns before invoking page code if metadata is already available.
+        if (audio.readyState >= 1) queueMicrotask(readDefaultDuration);
+        input.addEventListener("change", () => {
+            const files = Array.from(input.files);
+            input.value = "";
+            if (files.length) importPlaylist(files);
+        });
+        audio.addEventListener("ended", () => {
+            if (!audio.ended) return;
+            const next = trackIndex + 1;
+            if (next < tracks.length && wantsPlayback) {
+                switchTrack(next, 0);
+                play();
+                return;
+            }
+            wantsPlayback = false;
+            playlistEnded = tracks.length > 0 && next === tracks.length;
         });
         audio.addEventListener("error", () => {
-            if (importedUrl && audio.currentSrc === importedUrl) {
-                setTrackName("");
-                showImportError();
+            if (!audio.error) return;
+            pause();
+            if (!tracks.length) {
+                readDefaultDuration();
+                return;
             }
+            onDefaultDuration(null);
+            showImportError();
         });
 
-        return { play, pause, toggle, seek, cueIntro, begin, updateSpectrum, pickTrack };
+        return {
+            play, pause, toggle, seek, cueIntro, begin, updateSpectrum, pickTrack,
+            get currentTime() { return readClock(); },
+            get paused() { return !wantsPlayback; },
+            get ended() { return tracks.length ? playlistEnded : audio.ended; },
+            get ready() { return playlistEnded || (audio.readyState >= 1 && !audio.seeking); },
+        };
     }
 
     return { create };
