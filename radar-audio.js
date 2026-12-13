@@ -138,6 +138,11 @@ const RockRadarAudio = (() => {
             audio.pause();
         }
 
+        function finish() {
+            pause();
+            playlistEnded = tracks.length > 0;
+        }
+
         function toggle() {
             if (wantsPlayback) pause();
             else play();
@@ -311,7 +316,7 @@ const RockRadarAudio = (() => {
                     track.end = duration;
                 }
 
-                const { seconds, playing, wrap = true } = getPlayback(duration, files.length);
+                const { seconds, playing, wrap = true } = getPlayback(duration, files.length, candidates[0].end);
                 const continuePlaying = playing || (wrap && wantsPlayback && !playlistEnded && !audio.ended);
                 const previous = tracks;
                 pause();
@@ -370,7 +375,7 @@ const RockRadarAudio = (() => {
         });
 
         return {
-            play, pause, toggle, seek, cueIntro, begin, updateSpectrum, pickTrack,
+            play, pause, finish, toggle, seek, cueIntro, begin, updateSpectrum, pickTrack,
             get currentTime() { return readClock(); },
             get paused() { return !wantsPlayback; },
             get ended() { return tracks.length ? playlistEnded : audio.ended; },

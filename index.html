@@ -298,6 +298,7 @@
         }
     </style>
     <link rel="stylesheet" href="radar-panel.css?v=20261212-order-preview">
+    <link rel="stylesheet" href="radar-opening.css?v=20261214">
 </head>
 <body>
     <audio id="bgMusic" src="music.mp3" preload="metadata"></audio>
@@ -366,9 +367,10 @@
         </div>
     </div>
 
-    <script src="radar-config.js"></script>
-    <script src="radar-options.js?v=20261212-order-preview"></script>
-    <script src="radar-audio.js?v=20261212-order-preview"></script>
+    <script src="radar-config.js?v=20261214"></script>
+    <script src="radar-options.js?v=20261214"></script>
+    <script src="radar-audio.js?v=20261214"></script>
+    <script src="radar-opening.js?v=20261214"></script>
     <script>
         const DEFAULT_COLOR_PRESETS = [
             { color: "#00ffff", bg1: "#001a1a", bg2: "#000d0d" }, // 青色系
@@ -497,7 +499,8 @@
             };
         });
 
-        let { duration: totalDuration, segments: timeSegments } = RockRadar.buildTimeline(bands);
+        const opening = RockRadarOpening.create(CONFIG, bands.length);
+        let { duration: totalDuration, segments: timeSegments } = RockRadar.buildTimeline(bands, null, opening.duration);
         const useMusicTiming = CONFIG.TIMING_MODE === "music";
         let musicDuration = null;
 
@@ -541,16 +544,16 @@
         }
 
         let currentIndex = -1;
-        const axisRankTransition = RockRadar.createAxisRankTransition();
+        let axisRankTransition = RockRadar.createAxisRankTransition();
         let globalCurrentTime = 0; // ms
         let isParticlesEnabled = true;
         let particleFadeLevel = 1; // 1 为完全显示，0 为完全消失
         let isPaused = true; 
         let isStarted = false;
         let lastTimestamp = 0;
-        const music = RockRadarAudio.create(CONFIG.AUDIO_REACTIVE_INTENSITY, (duration, trackCount) => {
+        const music = RockRadarAudio.create(CONFIG.AUDIO_REACTIVE_INTENSITY, (duration, trackCount, firstDuration) => {
             const followsMusic = useMusicTiming || trackCount > 1;
-            setMusicDuration(followsMusic ? duration : null);
+            setMusicDuration(followsMusic ? duration : null, firstDuration);
             return {
                 seconds: globalCurrentTime / 1000,
                 playing: !isPaused,
@@ -630,19 +633,24 @@
             return timeSegments.find(segment => time < segment.end) ?? timeSegments.at(-1);
         }
 
-        function setMusicDuration(seconds) {
+        function setMusicDuration(seconds, firstDuration = seconds) {
             const milliseconds = seconds * 1000;
             const next = Number.isFinite(milliseconds) && milliseconds > 0 ? milliseconds : null;
-            if (next === musicDuration) return false;
+            const changed = opening.setSoundtrack(firstDuration);
+            if (next === musicDuration && !changed) return false;
 
-            const progress = globalCurrentTime / totalDuration;
+            const previousStart = timeSegments[0].start;
+            const progress = (globalCurrentTime - previousStart) / (totalDuration - previousStart);
             musicDuration = next;
-            ({ duration: totalDuration, segments: timeSegments } = RockRadar.buildTimeline(bands, musicDuration));
-            globalCurrentTime = progress * totalDuration;
-            if (currentIndex >= 0) {
+            ({ duration: totalDuration, segments: timeSegments } = RockRadar.buildTimeline(bands, musicDuration, opening.duration));
+            const start = timeSegments[0].start;
+            globalCurrentTime = !isStarted ? 0 : progress < 0
+                ? Math.min(globalCurrentTime, start)
+                : start + progress * (totalDuration - start);
+            if (isStarted) {
                 if (musicDuration !== null) progressBar.style.transition = "";
                 updatePlaybackTime(globalCurrentTime);
-                if (musicDuration === null && !isPaused) {
+                if (musicDuration === null && !isPaused && currentIndex >= 0) {
                     setProgressBar(segmentAt(globalCurrentTime).end - globalCurrentTime);
                 }
             }
@@ -654,6 +662,20 @@
             const complete = globalCurrentTime >= totalDuration;
             const segment = segmentAt(globalCurrentTime);
             globalBar.style.width = (globalCurrentTime / totalDuration) * 100 + "%";
+            if (globalCurrentTime < timeSegments[0].start) {
+                if (currentIndex >= 0) {
+                    clearTimeout(panelTransition);
+                    panelTransition = undefined;
+                    currentIndex = -1;
+                    axisRankTransition = RockRadar.createAxisRankTransition();
+                    currentScores = [...CONFIG.MIN_SCORES];
+                    animProgress = 1;
+                    bandPanel.fadeOut();
+                    progressBar.style.transition = "none";
+                    progressBar.style.width = "0%";
+                }
+                return;
+            }
             if (musicDuration !== null) {
                 const progress = (globalCurrentTime - segment.start) / (segment.end - segment.start);
                 progressBar.style.width = (progress * 100) + "%";
@@ -666,6 +688,8 @@
                 updateUI(bands[currentIndex], first, complete);
             }
             if (complete && musicDuration !== null) {
+                // 部分 VBR 文件在跳转后会重新估算时长，仍按列表的全局终点停播。
+                if (!music.paused && !music.ended) music.finish();
                 currentScores = [...targetScores];
                 animProgress = 1;
                 bandPanel.renderDetails(1);
@@ -759,7 +783,7 @@
             const animationRoom = musicDuration === null ? Infinity : remaining;
             activeAnimDuration = Math.min(ANIM_DURATION, animationRoom);
             axisRankTransition.change(band.axisRanks, animationRoom);
-            bandPanel.show(band, !reducePanelMotion.matches && activeAnimDuration > 0);
+            bandPanel.show(band, !isFirst && !reducePanelMotion.matches && activeAnimDuration > 0);
             if (musicDuration === null) setProgressBar(remaining > 0 ? remaining : band.duration);
         }
 
@@ -914,7 +938,8 @@
             // 音乐模式直接读取媒体时钟，暂停、缓冲和跳转共用该进度。
             if (!isPaused) {
                 if (musicDuration === null) {
-                    updatePlaybackTime(globalCurrentTime + deltaTime);
+                    const syncOpening = globalCurrentTime < timeSegments[0].start && music.ready && !music.paused && !music.ended;
+                    updatePlaybackTime(syncOpening ? music.currentTime * 1000 : globalCurrentTime + deltaTime);
                 } else if (music.ready) {
                     updatePlaybackTime(music.ended ? totalDuration : music.currentTime * 1000);
                 }
@@ -955,7 +980,8 @@
             // 同一帧的粒子和雷达光晕共用一组频谱读数。
             const sound = music.updateSpectrum(deltaTime);
             particleField.render(sound, currentThemeColor, particleFadeLevel, deltaTime);
-            drawRadar(sound);
+            if (isStarted) opening.render(globalCurrentTime, timeSegments[0].start, particleFadeLevel, sound);
+            if (currentIndex >= 0) drawRadar(sound);
             updateTimer();
             requestAnimationFrame(tick);
         }
@@ -964,7 +990,7 @@
             duration: totalDuration,
             currentTime: globalCurrentTime,
             started: isStarted,
-            bandAt: time => bands[segmentAt(time).bandIndex],
+            bandAt: time => time < timeSegments[0].start ? opening.preview(time) : bands[segmentAt(time).bandIndex],
         }), seekTimeline);
 
         window.addEventListener("keydown", (e) => {
@@ -1006,8 +1032,7 @@
                 e.preventDefault();
                 if (!e.repeat) togglePlayback();
             } else if (e.key === "ArrowLeft") {
-                const nextIdx = Math.max(0, currentIndex - 1);
-                seekTimeline(timeSegments[nextIdx].start);
+                seekTimeline(currentIndex <= 0 ? 0 : timeSegments[currentIndex - 1].start);
             } else if (e.key === "ArrowRight") {
                 const nextIdx = Math.min(bands.length - 1, currentIndex + 1);
                 seekTimeline(timeSegments[nextIdx].start);
@@ -1052,7 +1077,9 @@
                 isPaused = false;
                 overlay.style.opacity = "0";
                 pCanvas.style.zIndex = "0";
-                if (musicDuration !== null) updatePlaybackTime(globalCurrentTime);
+                lastTimestamp = 0;
+                updatePlaybackTime(globalCurrentTime);
+                opening.render(globalCurrentTime, timeSegments[0].start, particleFadeLevel, { pulse: 0 });
                 music.begin(globalCurrentTime / 1000);
                 setTimeout(() => {
                     overlay.style.display = "none";
@@ -1068,9 +1095,10 @@
             }
         }
 
+        // 选歌后媒体可能延迟 window.load，不能让已经播放的音乐等它启动绘制。
+        requestAnimationFrame(tick);
+
         window.onload = function() {
-            // 在正式播放前就开始渲染粒子和雷达（静态背景）
-            requestAnimationFrame(tick);
 
             // 拖拽图片下载功能
             window.addEventListener('dragover', (e) => {

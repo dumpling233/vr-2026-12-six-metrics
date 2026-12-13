@@ -205,18 +205,20 @@ const RockRadar = (() => {
         return { fadeOut, show, renderDetails };
     }
 
-    function buildTimeline(entries, trackDuration = null) {
+    function buildTimeline(entries, trackDuration = null, openingDuration = 0) {
         const originalDuration = entries.reduce((sum, entry) => sum + entry.duration, 0);
-        const duration = trackDuration ?? originalDuration;
+        // 音轨短到放不下完整片头时，保留整段正片。
+        const startTime = trackDuration !== null && trackDuration <= openingDuration ? 0 : openingDuration;
+        const duration = trackDuration ?? (startTime + originalDuration);
         let accumulated = 0;
-        let end = 0;
+        let end = startTime;
         const segments = entries.map((entry, bandIndex) => {
             const start = end;
             accumulated += entry.duration;
-            end = accumulated;
-            if (trackDuration !== null) {
-                end = bandIndex === entries.length - 1 ? duration : (accumulated / originalDuration) * duration;
-            }
+            end = trackDuration === null
+                ? startTime + accumulated
+                : startTime + (accumulated / originalDuration) * (duration - startTime);
+            if (bandIndex === entries.length - 1) end = duration;
             return { start, end, bandIndex };
         });
         return { duration, segments };
